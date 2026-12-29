@@ -78,7 +78,7 @@ class Session:
 
     def watch(self, response):
         host = urlsplit(response.url).hostname or ""
-        if response.status == 429 and (host == "instagram.com" or host.endswith(".instagram.com")):
+        if response.status == 429 and (host in HOSTS or host.endswith(".instagram.com")):
             self.stop = "LIMITED"
 
     def visit(self, name: str | None = None) -> str:
