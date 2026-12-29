@@ -1,0 +1,3 @@
+# Replace with profile URLs you have permission to check, one per line.
+https://www.instagram.com/example.one/
+https://www.instagram.com/example_two/

@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private inputs, login state, recordings and per-profile histories
+local/
+sessions/
+profiles.txt
+cookies.*
+storage_state*.json
+playwright/.auth/
+*.sqlite3
+*.sqlite3-*
+*.har
+trace*.zip
