@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from instagram_downloader.access import Session
+from instagram_downloader.discovery import Scan, discover
 
 NAV = '<a href="/direct/inbox/">Inbox</a>'
 THUMB = '<a href="/example/reel/abc/"><img width="60" height="60" alt="demo"></a>'
@@ -31,6 +32,8 @@ class BrowserTest(unittest.TestCase):
         context = self.browser.new_context(service_workers="block")
         self.addCleanup(context.close)
         self.body = ""
+        self.reels = ""
+        self.enterContext(patch("instagram_downloader.discovery.INTERVAL_MS", 100))
         context.route("**/*", self.respond)
         self.session = Session(context.new_page())
 
@@ -45,7 +48,8 @@ class BrowserTest(unittest.TestCase):
             return route.fulfill(status=429, body="limit")
         if path == "/challenge/":
             return route.fulfill(body="<main>Verify</main>", content_type="text/html; charset=utf-8")
-        html = f"{NAV}<main><header><h2>Example</h2></header>{self.body}</main>"
+        body = self.reels if path == "/example/reels/" else self.body
+        html = f"<!doctype html>{NAV}<main><header><h2>Example</h2></header>{body}</main>"
         route.fulfill(body=html, content_type="text/html; charset=utf-8")
 
     def test_login_and_grid(self):
@@ -73,3 +77,55 @@ class BrowserTest(unittest.TestCase):
     def test_http_limit(self):
         self.assertEqual(self.session.visit("blocked"), "LIMITED")
         self.assertEqual(self.session.visit("example"), "LIMITED")
+
+    def test_discovery_scroll_and_tab_merge(self):
+        self.body = """
+            <a href="/example/reels/">Reels</a>
+            <a href="/p/a_B-1/?g=5"><img width="20" height="20"></a>
+            <div style="height: 1300px"></div>
+            <script>
+              window.addEventListener("scroll", () => {
+                const a = document.querySelector("main a[href^='/p/']");
+                a.href = "/EXAMPLE/p/second/";
+                document.querySelector("header").remove();
+              }, {once:true});
+            </script>
+        """
+        self.reels = THUMB + '<a href="/reel/a_B-1/"><img width="60" height="60"></a>'
+        self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
+        scan = Scan("example")
+        self.assertEqual(discover(self.session, scan, 8), "COMPLETED")
+        self.assertGreater(scan.scrolls, 0)
+        self.assertEqual(list(scan.sources), ["a_B-1", "second", "abc"])
+        self.assertEqual(scan.report("COMPLETED")["reels"], 2)
+        self.assertEqual(scan.reels_tab, "COMPLETED")
+
+    def test_filters_non_grid_links(self):
+        self.body = THUMB + """
+            <a href="https://outside.test/p/external/"><img></a>
+            <a href="/other/p/wrong/"><img></a>
+            <a href="/p/malformed%20id/"><img></a>
+            <a style="display:none" href="/p/hidden/"><img></a>
+            <nav><a href="/reel/menu/"><img></a></nav>
+            <a href="/p/textonly/">text</a>
+            <div role="dialog"><a href="/p/dialog/"><img></a></div>
+        """
+        self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
+        status, flags = self.session.sample("example", False, False)
+        self.assertEqual(status, "GRID_VISIBLE")
+        self.assertEqual(flags["links"], [["reel", "abc"]])
+
+    def test_stop_when_warning_appears_on_scroll(self):
+        self.body = THUMB + """
+            <div style="height: 2000px"></div>
+            <script>
+              window.addEventListener("scroll", () => {
+                document.querySelector("main").insertAdjacentHTML("beforeend", "<h2>Try again later</h2>");
+              }, {once:true});
+            </script>
+        """
+        self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
+        scan = Scan("example")
+        self.assertEqual(discover(self.session, scan, 5), "LIMITED")
+        self.assertEqual(scan.scrolls, 1)
+        self.assertEqual(list(scan.sources), ["abc"])

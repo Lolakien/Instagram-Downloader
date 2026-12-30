@@ -5,16 +5,17 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
+from .discovery import scan_profile
 from .profiles import HOSTS, ORIGIN
 
 LOGIN_URL = f"{ORIGIN}/accounts/login/"
 LOGIN_WAIT = 600
 PROFILE_WAIT = 20
 STOP = {"LIMITED", "VERIFY", "DENIED", "SIGNED_OUT", "UNEXPECTED_SITE",
-        "LOGIN_TIMEOUT", "BROWSER_CLOSED", "NETWORK_ERROR"}
+        "LOGIN_TIMEOUT", "BROWSER_CLOSED", "NETWORK_ERROR", "SAVE_ERROR"}
 
 # Return only page state, never page text, form inputs or session identifiers.
-SIGNALS = r"""name => {
+SIGNALS = r"""({name, advance}) => {
     const shown = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
     const visible = sel => Array.from(document.querySelectorAll(sel)).filter(shown);
     const has = sel => visible(sel).length > 0;
@@ -31,18 +32,40 @@ SIGNALS = r"""name => {
     const empty = lines.some(x => /^(no posts yet|chưa có bài viết nào|chưa có bài viết)\.?$/.test(x));
     const missing = lines.some(x => /^(sorry, this page isn't available|rất tiếc, trang này không khả dụng|page isn't available)\.?$/.test(x));
     const suggestions = lines.some(x => /^(suggested for you|gợi ý cho bạn)$/.test(x));
-    const media = header && visible('main a[href], [role="main"] a[href]').some(a => {
+    const anchors = name ? visible('main a[href], [role="main"] a[href]') : [];
+    const reelsTab = anchors.some(a => a.origin === location.origin &&
+        a.pathname.toLowerCase().replace(/\/$/, '') === '/' + name + '/reels' &&
+        !a.closest('aside,[role="dialog"]'));
+    const links = [];
+    let first;
+    for (const a of anchors) {
         const p = a.pathname.split('/').filter(Boolean);
         if (p.length === 3 && p[0].toLowerCase() === name) p.shift();
-        else if (suggestions) return false;
-        return a.origin === location.origin && p.length === 2 && ['p','reel'].includes(p[0])
-            && !a.closest('header,nav,aside,[role="dialog"]') && !!a.querySelector('img,video');
-    });
-    return {warning, auth, password, header, privatePage, empty, missing, media};
+        else if (suggestions) continue;
+        if (a.origin !== location.origin || p.length !== 2 || !['p','reel'].includes(p[0])
+            || !/^[A-Za-z0-9_-]+$/.test(p[1]) || a.closest('header,nav,aside,[role="dialog"]')
+            || !a.querySelector('img,video')) continue;
+        links.push(p);
+        first ??= a;
+    }
+    let root = first?.parentElement;
+    while (root && root !== document.scrollingElement &&
+           !(root.scrollHeight > root.clientHeight && /auto|scroll/.test(getComputedStyle(root).overflowY))) {
+        root = root.parentElement;
+    }
+    root ??= document.scrollingElement;
+    const bottom = root.scrollHeight - root.scrollTop - root.clientHeight <= 2;
+    const busy = has('main [role="progressbar"], main [aria-busy="true"], [role="main"] [role="progressbar"]');
+    if (advance && !bottom && !busy && !warning && !password && auth && !missing && !privatePage
+        && !empty && first && location.pathname.toLowerCase().replace(/\/$/, '') === advance) {
+        root.scrollBy({top: Math.max(1, Math.floor(root.clientHeight * 0.85)), behavior: 'instant'});
+    }
+    return {warning, auth, password, header, privatePage, empty, missing, media: links.length > 0,
+            links, reelsTab, bottom, busy, top: root.scrollTop};
 }"""
 
 
-def state(url: str, flags: dict, name: str | None) -> str | None:
+def state(url: str, flags: dict, name: str | None, *, reels=False) -> str | None:
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.netloc.lower() not in HOSTS:
         return "UNEXPECTED_SITE"
@@ -59,7 +82,7 @@ def state(url: str, flags: dict, name: str | None) -> str | None:
         return "SIGNED_IN" if flags.get("auth") else None
     if flags.get("missing"):
         return "UNAVAILABLE"
-    if path != f"/{name}" or not flags.get("auth"):
+    if path != f"/{name}" + ("/reels" if reels else "") or not flags.get("auth"):
         return None
     if flags.get("privatePage"):
         return "PRIVATE"
@@ -78,13 +101,19 @@ class Session:
 
     def watch(self, response):
         host = urlsplit(response.url).hostname or ""
-        if response.status == 429 and (host in HOSTS or host.endswith(".instagram.com")):
+        if self.stop or not (host in HOSTS or host.endswith(".instagram.com")):
+            return
+        if response.status == 429:
             self.stop = "LIMITED"
+        elif response.status in (401, 403) and response.request.resource_type in ("fetch", "xhr"):
+            self.stop = "SIGNED_OUT" if response.status == 401 else "DENIED"
 
-    def visit(self, name: str | None = None) -> str:
+    def visit(self, name: str | None = None, *, reels=False) -> str:
         if self.stop:
             return self.stop
         url = f"{ORIGIN}/{name}/" if name else LOGIN_URL
+        if reels:
+            url += "reels/"
         try:
             response = self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
             if self.stop:
@@ -98,13 +127,13 @@ class Session:
                 return {401: "SIGNED_OUT", 403: "DENIED", 429: "LIMITED"}[response.status]
             if response.status >= 400:
                 return "UNAVAILABLE" if name and response.status == 404 else "NETWORK_ERROR"
-            return self.wait_for_state(name)
+            return self.wait_for_state(name, reels=reels)
         except TimeoutError:
             return self.stop or "NETWORK_ERROR"
         except Error:
             return self.stop or ("BROWSER_CLOSED" if self.page.is_closed() else "NETWORK_ERROR")
 
-    def wait_for_state(self, name: str | None) -> str:
+    def wait_for_state(self, name: str | None, *, reels=False) -> str:
         deadline = monotonic() + (PROFILE_WAIT if name else LOGIN_WAIT)
         while monotonic() < deadline:
             if self.stop:
@@ -116,7 +145,7 @@ class Session:
             if early:
                 return early
             try:
-                flags = self.page.evaluate(SIGNALS, name)
+                flags = self.page.evaluate(SIGNALS, {"name": name})
             except Error as exc:
                 # Login may replace the document between polls.
                 if "Execution context was destroyed" not in str(exc):
@@ -125,39 +154,61 @@ class Session:
                 if self.stop:
                     return self.stop
                 if url == self.page.url:
-                    result = state(url, flags, name)
+                    result = state(url, flags, name, reels=reels)
                     if result:
                         return result
             self.page.wait_for_timeout(500)
         return self.stop or ("UNKNOWN" if name else "LOGIN_TIMEOUT")
 
+    def sample(self, name: str, reels: bool, advance: bool) -> tuple[str, dict]:
+        """Read the current grid. Only advance a previously verified profile."""
+        if self.stop or self.page.is_closed():
+            return self.stop or "BROWSER_CLOSED", {}
+        url = self.page.url
+        early = state(url, {}, name)
+        path = f"/{name}" + ("/reels" if reels else "")
+        if early or urlsplit(url).path.lower().rstrip("/") != path:
+            return early or "UNKNOWN", {}
+        flags = self.page.evaluate(SIGNALS, {"name": name, "advance": path if advance else None})
+        if url != self.page.url:
+            return self.stop or state(self.page.url, {}, name) or "UNKNOWN", {}
+        # Some grids unmount the profile header when it scrolls off screen.
+        status = state(url, dict(flags, header=True), name, reels=reels)
+        return self.stop or status or "UNKNOWN", flags
 
-def check(session: Session, names: list[str]) -> int:
+
+def check(session: Session, names: list[str], *, scan=False, max_scrolls=None) -> int:
     print("Đăng nhập trực tiếp trong Chromium. Tự nhận diện trong tối đa 10 phút.", flush=True)
     login = session.visit()
     print(f"Login={login}", flush=True)
     if login != "SIGNED_IN":
         return 2
-    visible = checked = 0
+    visible = checked = completed = 0
     for index, name in enumerate(names, 1):
         status = session.visit(name)
         checked += 1
         visible += status == "GRID_VISIBLE"
         print(f"[{index}/{len(names)}] @{name} {status}", flush=True)
+        if scan and status == "GRID_VISIBLE":
+            status = scan_profile(session, name, max_scrolls)
+            completed += status == "COMPLETED"
         if status in STOP:
             print(f"Stopped={status} Remaining={len(names) - checked}")
             return 2
     print(f"Checked={checked} GridVisible={visible} Other={checked - visible}")
+    if scan:
+        print(f"Completed={completed} Incomplete={checked - completed}")
+        return 0 if completed == checked else 1
     return 0 if visible == checked else 1
 
 
-def run(names: list[str]) -> int:
+def run(names: list[str], *, scan=False, max_scrolls=None) -> int:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=False)
         try:
             context = browser.new_context(accept_downloads=False)
             try:
-                return check(Session(context.new_page()), names)
+                return check(Session(context.new_page()), names, scan=scan, max_scrolls=max_scrolls)
             finally:
                 with suppress(Error):
                     context.close()
