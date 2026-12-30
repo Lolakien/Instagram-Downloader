@@ -48,6 +48,14 @@ class Scan:
 
 
 def load_for_reels(path: Path) -> Scan:
+    return _load_report(path, completed=False)
+
+
+def load_for_download(path: Path) -> Scan:
+    return _load_report(path, completed=True)
+
+
+def _load_report(path: Path, *, completed: bool) -> Scan:
     """Use only validated identifiers. Never navigate to a URL from a report."""
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -55,12 +63,17 @@ def load_for_reels(path: Path) -> Scan:
         if not isinstance(name, str) or username(f"{ORIGIN}/{name}/") != name:
             raise ValueError
         allowed = ("UNKNOWN", "STALLED", "SCROLL_LIMIT", "NETWORK_ERROR", "BROWSER_CLOSED", "CANCELLED")
-        if data["status"] not in allowed or data["reels_tab"] not in ("OPENED", data["status"]):
+        if completed:
+            if data["status"] != "COMPLETED" or data["reels_tab"] not in ("COMPLETED", "NOT_SEEN"):
+                raise InputError("Chỉ tải từ báo cáo đã quét xong Profile (Scan=COMPLETED).")
+        elif data["status"] not in allowed or data["reels_tab"] not in ("OPENED", data["status"]):
             raise InputError("Cần báo cáo đã quét xong Posts và dừng tại tab Reels.")
-        scan = Scan(name)
+        if not isinstance(data["items"], list):
+            raise ValueError
+        scan = Scan(name, reels_tab=data["reels_tab"])
         for item in data["items"]:
             code = item["code"]
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", code) or code in scan.sources:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", code) or code in scan.sources:
                 raise ValueError
             sources = item.get("sources")
             if sources is None:
@@ -69,12 +82,15 @@ def load_for_reels(path: Path) -> Scan:
                 if data["reels_tab"] != "UNKNOWN" or data["duplicates"] != 0:
                     raise ValueError
                 sources = [["Posts", "reel" if item["type"] == "Reel" else "p"]]
+            if not isinstance(sources, list) or not sources:
+                raise ValueError
             for tab, route in sources:
                 if tab not in ("Posts", "Reels") or route not in ("p", "reel"):
                     raise ValueError
                 scan.collect([(route, code)], tab)
         summary = scan.report(data["status"])
-        if not scan.sources or any(summary[k] != data[k] for k in ("posts", "reels", "total", "duplicates")):
+        counts = ("posts", "reels", "total", "duplicates")
+        if not scan.sources or any(type(data[k]) is not int or summary[k] != data[k] for k in counts):
             raise ValueError
         for item, expected in zip(data["items"], summary["items"], strict=True):
             if item["type"] != expected["type"] or item["url"] != expected["url"]:
@@ -83,7 +99,7 @@ def load_for_reels(path: Path) -> Scan:
     except InputError:
         raise
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        raise InputError("Báo cáo không hợp lệ hoặc thiếu dữ liệu để tiếp tục Reels.") from None
+        raise InputError("Báo cáo không hợp lệ hoặc thiếu dữ liệu. Kiểm tra file JSON gốc.") from None
 
 
 def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> str:
@@ -151,10 +167,14 @@ def discover_reels(session: "Session", scan: Scan, limit: int | None) -> str:
 
 
 def scan_profile(session: "Session", name: str, limit: int | None = None, *, resume: Scan | None = None) -> str:
-    scan = resume or Scan(name)
+    return scan_and_report(session, resume or Scan(name), limit, resume_reels=resume is not None)
+
+
+def scan_and_report(session: "Session", scan: Scan, limit: int | None = None, *, resume_reels=False) -> str:
+    name = scan.name
     print(f"Profile=@{name} Status=SCANNING", flush=True)
     try:
-        if resume is not None:
+        if resume_reels:
             print(f"Resume=Reels Restored={len(scan.sources)}", flush=True)
             status = discover_reels(session, scan, limit)
         else:

@@ -1,12 +1,16 @@
 """Read-only checks via visible page signals. No cookies or form values are read."""
 from contextlib import suppress
 from time import monotonic
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
 from .discovery import Scan, scan_profile
 from .profiles import HOSTS, ORIGIN
+
+if TYPE_CHECKING:
+    from .download import DownloadOptions
 
 LOGIN_URL = f"{ORIGIN}/accounts/login/"
 LOGIN_WAIT = 600
@@ -217,12 +221,16 @@ class Session:
         return self.stop or status or "UNKNOWN", flags
 
 
-def check(session: Session, names: list[str], *, scan=False, max_scrolls=None, resume: Scan | None = None) -> int:
+def check(session: Session, names: list[str], *, scan=False, max_scrolls=None,
+          resume: Scan | None = None, download: "DownloadOptions | None" = None) -> int:
     print("Đăng nhập trực tiếp trong Chromium. Tự nhận diện trong tối đa 10 phút.", flush=True)
     login = session.visit()
     print(f"Login={login}", flush=True)
     if login != "SIGNED_IN":
         return 2
+    if download is not None:
+        from .download import download_profiles
+        return download_profiles(session, names, download)
     if resume is not None:
         status = scan_profile(session, resume.name, max_scrolls, resume=resume)
         if status in STOP:
@@ -250,13 +258,15 @@ def check(session: Session, names: list[str], *, scan=False, max_scrolls=None, r
     return 0 if visible == checked else 1
 
 
-def run(names: list[str], *, scan=False, max_scrolls=None, resume: Scan | None = None) -> int:
+def run(names: list[str], *, scan=False, max_scrolls=None,
+          resume: Scan | None = None, download: "DownloadOptions | None" = None) -> int:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=False)
         try:
             context = browser.new_context(accept_downloads=False)
             try:
-                return check(Session(context.new_page()), names, scan=scan, max_scrolls=max_scrolls, resume=resume)
+                return check(Session(context.new_page()), names, scan=scan, max_scrolls=max_scrolls,
+                             resume=resume, download=download)
             finally:
                 with suppress(Error):
                     context.close()

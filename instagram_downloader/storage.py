@@ -1,0 +1,158 @@
+"""Save a post only when every file has been received and checked."""
+import hashlib
+import json
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Callable
+
+import httpx
+from PIL import Image
+
+from .media import Asset, Item, MediaError, direct_url
+
+ROOT = Path("downloads")
+IMAGES = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp", "AVIF": "avif"}
+
+
+def folder(profile: str, item: Item) -> Path:
+    return ROOT / f"Profile_{profile}" / ("Reels" if item.reel else "Posts") / f"IG_{item.code}"
+
+
+def _boxes(file, start: int, end: int):
+    """Walk the bounded ISO BMFF boxes, skipping media payloads by offset."""
+    while start < end:
+        if end - start < 8:
+            raise MediaError("INVALID_VIDEO")
+        file.seek(start)
+        size = int.from_bytes(file.read(4), "big")
+        kind = file.read(4)
+        header = 8
+        if size == 1:
+            size = int.from_bytes(file.read(8), "big")
+            header = 16
+        elif size == 0:
+            size = end - start
+        if size < header or size > end - start:
+            raise MediaError("INVALID_VIDEO")
+        yield kind, start + header, start + size
+        start += size
+
+
+def _video_track(file, start: int, end: int) -> bool:
+    for kind, a, b in _boxes(file, start, end):
+        if kind != b"trak":
+            continue
+        for child, c, d in _boxes(file, a, b):
+            if child != b"mdia":
+                continue
+            for field, e, f in _boxes(file, c, d):
+                if field == b"hdlr" and f - e >= 12:
+                    file.seek(e + 8)
+                    if file.read(4) == b"vide":
+                        return True
+    return False
+
+
+def validate(path: Path, video: bool) -> str:
+    if video:
+        ftyp = payload = track = False
+        with path.open("rb") as file:
+            for kind, start, end in _boxes(file, 0, path.stat().st_size):
+                if kind == b"ftyp" and end - start >= 8:
+                    ftyp = True
+                elif kind == b"mdat" and end > start:
+                    payload = True
+                elif kind == b"moov":
+                    track = _video_track(file, start, end)
+        if not (ftyp and payload and track):
+            raise MediaError("INVALID_VIDEO")
+        return "mp4"
+    try:
+        with Image.open(path, formats=list(IMAGES)) as image:
+            extension = IMAGES[image.format]
+            image.verify()
+        with Image.open(path, formats=list(IMAGES)) as image:
+            image.load()
+        return extension
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise MediaError("INVALID_IMAGE") from None
+
+
+def _receive(asset: Asset, target: Path) -> str:
+    """One public HTTPS file request. No browser cookies or automatic redirects."""
+    if not direct_url(asset.url):
+        raise MediaError("INVALID_SOURCE")
+    digest = hashlib.sha256()
+    try:
+        with httpx.stream("GET", asset.url, headers={"Accept-Encoding": "identity"},
+                          timeout=45, follow_redirects=False) as response:
+            if response.status_code in (401, 403, 429):
+                raise MediaError({401: "SIGNED_OUT", 403: "DENIED", 429: "LIMITED"}[response.status_code])
+            if response.status_code != 200 or "content-range" in response.headers:
+                raise MediaError("PARTIAL_MEDIA" if response.status_code in (200, 206)
+                                 else f"MEDIA_HTTP_{response.status_code}")
+            content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+            if (content_type not in ("", "application/octet-stream", "binary/octet-stream")
+                    and not content_type.startswith("video/" if asset.video else "image/")):
+                raise MediaError("WRONG_MEDIA_TYPE")
+            length = response.headers.get("content-length")
+            with target.open("xb") as file:
+                for block in response.iter_raw(chunk_size=256 * 1024):
+                    file.write(block)
+                    digest.update(block)
+                if not file.tell() or (length is not None and length != str(file.tell())):
+                    raise MediaError("PARTIAL_MEDIA")
+        return digest.hexdigest()
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise MediaError("NETWORK_ERROR") from None
+
+
+def already_saved(profile: str, item: Item) -> bool:
+    """Do not overwrite unrelated, corrupt or incomplete folders."""
+    path = folder(profile, item)
+    if not path.exists():
+        return False
+    try:
+        info = json.loads((path / "index.json").read_text(encoding="utf-8"))
+        if info["code"] != item.code or not info["files"]:
+            raise ValueError
+        for i, entry in enumerate(info["files"], 1):
+            if not re.fullmatch(rf"{i:02d}\.(jpg|png|webp|avif|mp4)", entry["name"]):
+                raise ValueError
+            media = path / entry["name"]
+            if media.stat().st_size != entry["bytes"]:
+                raise ValueError
+            with media.open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != entry["sha256"]:
+                    raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        raise MediaError("OUTPUT_CONFLICT") from None
+    return True
+
+
+def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None]) -> int:
+    if not assets:
+        raise MediaError("NO_MEDIA")
+    dest = folder(profile, item)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        raise MediaError("OUTPUT_CONFLICT")
+    with TemporaryDirectory(prefix=".partial-", dir=dest.parent) as staging:
+        temp = Path(staging)
+        entries = []
+        for i, asset in enumerate(assets, 1):
+            check()
+            part = temp / f"{i:02d}.part"
+            digest = _receive(asset, part)
+            ext = validate(part, asset.video)
+            name = f"{i:02d}.{ext}"
+            entries.append({"name": name, "bytes": part.stat().st_size, "sha256": digest})
+            part.rename(temp / name)
+        check()
+        (temp / "index.json").write_text(json.dumps({"code": item.code, "files": entries}, indent=2),
+                                         encoding="utf-8")
+        if dest.exists():
+            raise MediaError("OUTPUT_CONFLICT")
+        temp.rename(dest)
+    return len(entries)

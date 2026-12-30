@@ -1,12 +1,19 @@
 """Playwright integration tests. All document and resource requests are intercepted."""
+import json
 import os
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from instagram_downloader.access import Session
+from instagram_downloader.access import Session, check
+from instagram_downloader.download import DownloadOptions
+from instagram_downloader.media import Item, MediaError
+from instagram_downloader.permalink import open_item
+from tests.media_samples import MP4, PNG, media_response
 from instagram_downloader.discovery import Scan, discover
 
 NAV = '<a href="/direct/inbox/">Inbox</a>'
@@ -33,14 +40,23 @@ class BrowserTest(unittest.TestCase):
         self.addCleanup(context.close)
         self.body = ""
         self.reels = ""
+        self.data = {}
+        self.permalinks = {}
+        self.visits = []
+        self.enterContext(patch("instagram_downloader.media.ORIGIN", "https://instagram.test"))
+        self.enterContext(patch("instagram_downloader.permalink.MEDIA_WAIT", 2))
+        self.enterContext(patch("instagram_downloader.download.INTERVAL_MS", 100))
         self.enterContext(patch("instagram_downloader.discovery.INTERVAL_MS", 100))
         context.route("**/*", self.respond)
         self.session = Session(context.new_page())
 
     def respond(self, route):
         path = urlsplit(route.request.url).path
+        if path == "/graphql/query" and self.data:
+            return route.fulfill(json=self.data)
         if route.request.resource_type != "document":
             return route.abort()
+        self.visits.append(path)
         if path == "/accounts/login/":
             html = "<script>history.replaceState(null, '', '/')</script>" + NAV
             return route.fulfill(body=html, content_type="text/html; charset=utf-8")
@@ -48,7 +64,7 @@ class BrowserTest(unittest.TestCase):
             return route.fulfill(status=429, body="limit")
         if path == "/challenge/":
             return route.fulfill(body="<main>Verify</main>", content_type="text/html; charset=utf-8")
-        body = self.reels if path == "/example/reels/" else self.body
+        body = self.permalinks.get(path, self.reels if path == "/example/reels/" else self.body)
         html = f"<!doctype html>{NAV}<main><header><h2>Example</h2></header>{body}</main>"
         route.fulfill(body=html, content_type="text/html; charset=utf-8")
 
@@ -150,3 +166,64 @@ class BrowserTest(unittest.TestCase):
             <a href="/reel/abc/"><canvas></canvas></a>
         """
         self.assertEqual(self.session.visit("example", reels=True), "UNKNOWN")
+
+    def test_one_login_profile_to_complete_download(self):
+        base = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("instagram_downloader.storage.ROOT", base / "downloads"))
+        self.enterContext(patch("instagram_downloader.download.RUNS", base / "runs"))
+        self.enterContext(patch("instagram_downloader.discovery.OUTPUT", base / "scans"))
+        self.body = """
+            <a href="/example/reels/">Reels</a>
+            <a href="/p/photo/"><img width="50" height="60"></a>
+            <a href="/p/album/"><img width="50" height="60"></a>
+            <a href="/p/abc/"><img width="50" height="60"></a>
+        """
+        self.reels = THUMB
+        self.permalinks = {
+            "/p/photo/": """<script type="application/json">
+                {"data":{"shortcode":"photo","display_url":"https://img.cdninstagram.com/p"}}
+            </script>""",
+            "/p/album/": """<script type="application/json">
+                {"code":"album","carousel_media_count":2,"carousel_media":[
+                  {"media_type":1,"display_url":"https://img.cdninstagram.com/x"},
+                  {"media_type":2,"video_url":"https://video.fbcdn.net/y"}]}
+            </script>""",
+            "/reel/abc/": """<script>fetch('/graphql/query').then(r=>r.json())</script>""",
+        }
+        self.data = {"data": {"items": [{"code": "wrong", "video_url": "https://video.fbcdn.net/wrong"},
+                                        {"code": "abc", "video_versions": [{"url": "https://video.fbcdn.net/z"}]}]}}
+        with patch("instagram_downloader.storage.httpx.stream", side_effect=[
+                media_response(PNG), media_response(PNG), media_response(MP4), media_response(MP4)]) as http:
+            self.assertEqual(check(self.session, ["example"], download=DownloadOptions()), 0)
+            self.assertEqual([c.args[1].rsplit("/", 1)[-1] for c in http.call_args_list], ["p", "x", "y", "z"])
+        self.assertEqual(self.visits, ["/accounts/login/", "/example/", "/example/reels/",
+                                      "/p/photo/", "/p/album/", "/reel/abc/"])
+        run, = (base / "runs").glob("*.json")
+        summary = json.loads(run.read_text(encoding="utf-8"))
+        self.assertEqual((summary["saved"], summary["files"]), (3, 4))
+        self.assertEqual(len(list(base.rglob("*.png"))), 2)
+        self.assertEqual(len(list(base.rglob("*.mp4"))), 2)
+
+    def test_permalinks_refuse_wrong_post_or_warning(self):
+        self.permalinks["/p/a/"] = """<script>history.replaceState(null, '', '/p/other/')</script>"""
+        with self.assertRaisesRegex(MediaError, "UNEXPECTED_PAGE"):
+            open_item(self.session, Item("a", False))
+        self.permalinks["/p/b/"] = """<h2>Try again later</h2>
+            <script type="application/json">{"code":"b","display_url":"https://img.fbcdn.net/b"}</script>"""
+        with self.assertRaisesRegex(MediaError, "LIMITED"):
+            open_item(self.session, Item("b", False))
+
+    def test_dom_fallback_scoped_to_post_without_carousel(self):
+        self.permalinks["/p/a/"] = """
+            <article><a href="/p/a/">A</a><img width="250" height="250" src="https://img.cdninstagram.com/a"></article>
+            <article><a href="/p/b/">B</a><img width="250" height="250" src="https://img.cdninstagram.com/b"></article>
+        """
+        self.permalinks["/p/b/"] = """
+            <article><a href="/p/b/">B</a><img width="250" height="250" src="https://img.cdninstagram.com/b">
+            <button aria-label="Next">Next</button></article>
+        """
+        with patch("instagram_downloader.permalink.MEDIA_WAIT", 0.1):
+            assets = open_item(self.session, Item("a", False))
+            self.assertEqual(assets[0].url, "https://img.cdninstagram.com/a")
+            with self.assertRaisesRegex(MediaError, "INCOMPLETE_CAROUSEL"):
+                open_item(self.session, Item("b", False))

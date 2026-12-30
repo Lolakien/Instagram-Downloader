@@ -1,15 +1,15 @@
 # Instagram-Downloader
 
-**Phase 2 · Quét Posts và Reels trên Windows**
+**Phase 3 · Tải Profile trên Windows**
 
-Ứng dụng nhận URL Profile, mở một cửa sổ Chromium tạm để bạn đăng nhập, sau đó kiểm tra lần lượt các Profile trong cùng phiên. Thêm `--scan` để thu thập liên kết bài viết và Reel. Chưa tải ảnh hoặc video. Chỉ sử dụng với nội dung bạn được phép truy cập và có quyền tự động hóa.
+Nhập URL Profile một lần để quét lưới chính và tab Reels, gộp các mã bài trùng rồi tải từng bài trong cùng phiên Chromium. Cũng có thể tải từ báo cáo quét đã hoàn tất. Chỉ sử dụng với nội dung bạn có quyền truy cập, tự động hóa và tải xuống.
 
 ## Cài đặt lần đầu
 
 Dùng PowerShell trong thư mục chứa các dự án. Cần Git và Python 3.11 trở lên.
 
 ```powershell
-git clone --branch feature/content-discovery https://github.com/Lolakien/Instagram-Downloader.git
+git clone --branch feature/download-engine https://github.com/Lolakien/Instagram-Downloader.git
 Set-Location Instagram-Downloader
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
@@ -17,14 +17,69 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -m playwright install chromium
 ```
 
-Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch feature/content-discovery` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
+Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch feature/download-engine` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
+
+## Tải toàn bộ từ một URL
+
+Với PowerShell đang kích hoạt `.venv` trong thư mục dự án, cập nhật từ Phase 2 bằng các lệnh sau. Giữ nguyên thư mục `local` chứa báo cáo của bạn.
+
+```powershell
+git fetch origin
+git switch feature/download-engine
+python -m pip install -e .
+```
+
+Để quét và tải trong cùng phiên, chạy
+
+```powershell
+$profileUrl = Read-Host "Instagram Profile URL"
+python -m instagram_downloader --download $profileUrl
+```
+
+Đăng nhập trực tiếp trong Chromium. Để ứng dụng tự chuyển trang và giữ cửa sổ mở. Nếu lượt quét chưa đạt `COMPLETED`, ứng dụng giữ báo cáo và chưa bắt đầu tải. Khi đã có báo cáo quét hoàn tất, dùng cách dưới để không cần quét lại.
+
+## Tải từ báo cáo Phase 2
+
+Thay tên file ví dụ bằng đường dẫn `Report=` của lượt quét hoàn tất từ v0.2.1 trở lên. Chọn báo cáo trong `local/scans`, không dùng nhật ký tải trong `local/runs`. Báo cáo được đọc và kiểm tra trước khi đăng nhập. Ứng dụng chỉ mở URL tạo từ mã bài hợp lệ.
+
+```powershell
+$report = ".\local\scans\scan_example_abcdefgh.json"
+python -m instagram_downloader --download --from-report $report --sample
+```
+
+`--sample` chọn tối đa 3 mã bài, ưu tiên một Post và một Reel nếu có. Loại ảnh, video hoặc carousel của Post chỉ xác định được khi mở bài. Để chọn N mã đầu theo thứ tự quét, thay `--sample` bằng `--limit N`. Bỏ cả hai tùy chọn để tải toàn bộ danh sách đã quét.
+
+```powershell
+python -m instagram_downloader --download --from-report $report
+```
+
+Mỗi lần chạy lệnh cần đăng nhập lại. Khi chạy với URL Profile, `--sample` và `--limit` áp dụng sau khi đã quét xong. Không kết hợp `--from-report` với URL hoặc `--input`.
+
+### File và cách tính kết quả
+
+- File nằm trong `downloads/Profile_<username>/Posts/IG_<code>/` hoặc `downloads/Profile_<username>/Reels/IG_<code>/`. Các file của một bài được đánh số từ `01` theo thứ tự. Ứng dụng giữ nguyên dữ liệu tải về.
+- Với mỗi ảnh hoặc video, ứng dụng ưu tiên nguồn trực tiếp có độ phân giải lớn nhất trong các lựa chọn có thông tin kích thước. Chương trình kiểm tra ảnh bằng bộ giải mã và kiểm tra cấu trúc MP4 có dữ liệu cùng đường hình. Bước kiểm tra MP4 không giải mã từng khung hình hay xác nhận âm thanh.
+- Chỉ khi lưu đủ các file đã nhận diện, thư mục bài mới xuất hiện với `index.json` ghi tên file, dung lượng và mã kiểm tra SHA-256. Không sửa hoặc xóa file này nếu muốn ứng dụng tự nhận biết bài đã tải.
+- `Selected`, `Saved`, `Skipped` và `Errors` đếm theo mã bài. `Files` đếm file media mới lưu. Một carousel 4 ảnh và 1 video tính là `Saved=1 Files=5`. Khi chạy lại, các bài khớp toàn bộ dữ liệu kiểm tra được bỏ qua. Giới hạn lựa chọn tính cả các bài đã tải.
+- Nhật ký tải riêng từng lượt nằm ở `local/runs/`. Nhấn Ctrl+C để dừng. Các bài đã hoàn tất vẫn được giữ lại. Lần chạy sau bắt đầu lại bài còn dở. Không lưu cookie, dữ liệu đăng nhập hoặc URL tạm của file media trong nhật ký.
+- Bản này xử lý ảnh JPEG, PNG, WebP, AVIF và video MP4 có nguồn trực tiếp. Những bài chỉ có luồng phát phân đoạn hoặc không cung cấp đủ thông tin có thể chưa tải được. Không dùng ảnh bìa thay cho video.
+
+| Kết quả | Cách xử lý |
+| --- | --- |
+| `NO_MEDIA`, `NO_VIDEO_SOURCE` | Không tìm thấy nguồn file trực tiếp của đúng bài. Kiểm tra loại bài và log. |
+| `INCOMPLETE_CAROUSEL` | Thiếu dữ liệu của ít nhất một phần trong bài nhiều mục. Chưa ghi nhận bài hoàn tất. |
+| `INVALID_IMAGE`, `INVALID_VIDEO`, `PARTIAL_MEDIA` | Dữ liệu không qua kiểm tra. Ứng dụng bỏ phần tạm. |
+| `OUTPUT_CONFLICT` | Thư mục đích có sẵn và không khớp dữ liệu kiểm tra. Kiểm tra hoặc chuyển thư mục đó sang nơi an toàn trước khi tải lại. |
+| `AUTH_UNKNOWN`, `UNEXPECTED_PAGE`, `RESTRICTED_MEDIA` | Ứng dụng dừng khi chưa xác nhận được phiên, bị chuyển sai bài hoặc gặp nội dung bị hạn chế. |
+
+Nếu có `LIMITED`, `VERIFY`, `SIGNED_OUT` hoặc `DENIED`, ứng dụng dừng hàng đợi. Kiểm tra tài khoản trong Instagram trước khi chạy lại. Khi báo lỗi chỉ cần gửi dòng trạng thái từng bài và thống kê cuối, ẩn username và đường dẫn riêng tư.
 
 ## Thử một Profile
 
 ```powershell
-$profile = Read-Host "Instagram Profile URL"
-& $python -m instagram_downloader --validate-only $profile
-& $python -m instagram_downloader $profile
+$profileUrl = Read-Host "Instagram Profile URL"
+& $python -m instagram_downloader --validate-only $profileUrl
+& $python -m instagram_downloader $profileUrl
 ```
 
 1. Nhập URL dạng `https://www.instagram.com/username/`. Lệnh đầu chỉ kiểm tra cú pháp và in URL chuẩn, không truy cập mạng.
@@ -35,16 +90,14 @@ Không nhập mật khẩu hoặc mã xác minh vào PowerShell. Chương trình
 
 ## Quét liên kết
 
-Nếu đã cài Phase 1 và đang mở PowerShell trong `.venv`, chuyển nhánh rồi thử tối đa 3 lần cuộn cho mỗi Profile.
+Nếu chỉ muốn thử quét, chạy trong PowerShell đã kích hoạt `.venv`.
 
 ```powershell
-git fetch origin
-git switch feature/content-discovery
-$profile = Read-Host "Instagram Profile URL"
-python -m instagram_downloader --scan --max-scrolls 3 $profile
+$profileUrl = Read-Host "Instagram Profile URL"
+python -m instagram_downloader --scan --max-scrolls 3 $profileUrl
 ```
 
-Để quét đến cuối các lưới nhận diện được, chạy `python -m instagram_downloader --scan $profile`. Có thể thay `$profile` bằng `--input .\local\profiles.txt`. Mỗi lệnh mở một phiên mới. Để chương trình tự điều hướng trong lúc quét.
+Để quét đến cuối các lưới nhận diện được, chạy `python -m instagram_downloader --scan $profileUrl`. Có thể thay `$profileUrl` bằng `--input .\local\profiles.txt`. Mỗi lệnh mở một phiên mới. Để chương trình tự điều hướng trong lúc quét.
 
 - Chương trình đọc các liên kết có hình thu nhỏ trên lưới chính. Nếu phát hiện liên kết tab Reels của đúng Profile, chương trình mở tab đó sau khi quét lưới chính. Mỗi lần cuộn cách nhau ít nhất 1 giây.
 - `Discovered` đếm mã bài duy nhất, phân biệt chữ hoa và chữ thường. Một bài nhiều ảnh chỉ tính một lần. Liên kết dạng `/reel/` hoặc mã xuất hiện trong tab Reels được tính là Reel. Các mã còn lại được tính là Post.
@@ -107,7 +160,7 @@ Có thể nhập nhiều URL trực tiếp và kết hợp với `--input`. Ứn
 | UNEXPECTED_SITE | Vừa chuyển sang tên miền ngoài danh sách. Dừng và kiểm tra địa chỉ. |
 | BROWSER_CLOSED / NETWORK_ERROR / BROWSER_ERROR | Kiểm tra cửa sổ, kết nối hoặc cài đặt Chromium. |
 
-Nhận diện dựa trên giao diện, có thể sai khi Instagram thay đổi bố cục. Thông báo tiếng Việt và tiếng Anh được hỗ trợ một phần. Mã thoát 0 khi hoàn tất chế độ đã chọn cho mọi Profile, 1 khi có Profile chưa xác nhận hoặc quét dở, 2 khi đầu vào sai hoặc phải dừng, 130 khi nhấn Ctrl+C.
+Nhận diện dựa trên giao diện, có thể sai khi Instagram thay đổi bố cục. Thông báo tiếng Việt và tiếng Anh được hỗ trợ một phần. Mã thoát 0 khi hoàn tất chế độ đã chọn cho mọi Profile, 1 khi có Profile chưa xác nhận, quét dở hoặc bài tải lỗi, 2 khi đầu vào sai hoặc phải dừng, 130 khi nhấn Ctrl+C.
 
 **Quyền riêng tư.** Giữ danh sách thật trong `local/`. Tên tài khoản vẫn hiện trên màn hình. Khi báo lỗi chỉ gửi mã trạng thái và số đếm, ẩn tên tài khoản. Không đăng thông tin phiên hoặc URL riêng tư lên kho công khai.
 
