@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
 
-from .discovery import scan_profile
+from .discovery import Scan, scan_profile
 from .profiles import HOSTS, ORIGIN
 
 LOGIN_URL = f"{ORIGIN}/accounts/login/"
@@ -26,8 +26,9 @@ SIGNALS = r"""({name, advance}) => {
     const password = has('input[type="password"]');
     const main = visible('main, [role="main"]')[0];
     const lines = name && main ? main.innerText.split('\n').map(x => x.trim().toLowerCase()) : [];
+    const onReels = name && location.pathname.toLowerCase().replace(/\/$/, '') === '/' + name + '/reels';
     const header = visible('main h1, main h2, main [role="heading"], [role="main"] header h2, main header span')
-        .some(e => e.innerText.trim().toLowerCase() === name);
+        .some(e => e.innerText.trim().toLowerCase().replace(/^@/, "") === name);
     const privatePage = lines.some(x => /^(this account is private|tài khoản này ở chế độ riêng tư|đây là tài khoản riêng tư)\.?$/.test(x));
     const empty = lines.some(x => /^(no posts yet|chưa có bài viết nào|chưa có bài viết)\.?$/.test(x));
     const missing = lines.some(x => /^(sorry, this page isn't available|rất tiếc, trang này không khả dụng|page isn't available)\.?$/.test(x));
@@ -38,13 +39,24 @@ SIGNALS = r"""({name, advance}) => {
         !a.closest('aside,[role="dialog"]'));
     const links = [];
     let first;
+    let scopedMedia = false;
+    let candidates = 0;
     for (const a of anchors) {
         const p = a.pathname.split('/').filter(Boolean);
-        if (p.length === 3 && p[0].toLowerCase() === name) p.shift();
+        const scoped = p.length === 3 && p[0].toLowerCase() === name;
+        if (scoped) p.shift();
         else if (suggestions) continue;
-        if (a.origin !== location.origin || p.length !== 2 || !['p','reel'].includes(p[0])
-            || !/^[A-Za-z0-9_-]+$/.test(p[1]) || a.closest('header,nav,aside,[role="dialog"]')
-            || !a.querySelector('img,video')) continue;
+        if (a.origin !== location.origin || p.length !== 2
+            || !/^[A-Za-z0-9_-]+$/.test(p[1]) || a.closest('header,nav,aside,[role="dialog"]')) continue;
+        if (onReels && p[0] === 'reels' && !['audio','create','feed','trending'].includes(p[1])) {
+            p[0] = 'reel';
+        }
+        if (!['p','reel'].includes(p[0])) continue;
+        candidates++;
+        if (!a.querySelector('img,video') && !(onReels &&
+            (a.querySelector('canvas,[role="img"],[style*="background-image"]') ||
+             getComputedStyle(a).backgroundImage !== 'none'))) continue;
+        if (scoped) scopedMedia = true;
         links.push(p);
         first ??= a;
     }
@@ -61,7 +73,7 @@ SIGNALS = r"""({name, advance}) => {
         root.scrollBy({top: Math.max(1, Math.floor(root.clientHeight * 0.85)), behavior: 'instant'});
     }
     return {warning, auth, password, header, privatePage, empty, missing, media: links.length > 0,
-            links, reelsTab, bottom, busy, top: root.scrollTop};
+            links, reelsTab, scopedMedia, candidates, bottom, busy, top: root.scrollTop};
 }"""
 
 
@@ -88,9 +100,19 @@ def state(url: str, flags: dict, name: str | None, *, reels=False) -> str | None
         return "PRIVATE"
     if flags.get("header") and flags.get("empty"):
         return "EMPTY"
-    if flags.get("header") and flags.get("media"):
+    identity = flags.get("header") or (reels and flags.get("scopedMedia"))
+    if identity and flags.get("media"):
         return "GRID_VISIBLE"
     return None
+
+
+def reels_diagnostic(url: str, name: str, flags: dict) -> None:
+    """Report only structural signals, never page text or redirected URLs."""
+    matched = urlsplit(url).path.lower().rstrip("/") == f"/{name}/reels"
+    print(f"ReelsCheck Path={int(matched)} Auth={int(bool(flags.get('auth')))} "
+          f"Header={int(bool(flags.get('header')))} Scoped={int(bool(flags.get('scopedMedia')))} "
+          f"Candidates={flags.get('candidates', 0)} Tiles={len(flags.get('links', []))} "
+          f"Busy={int(bool(flags.get('busy')))}", flush=True)
 
 
 class Session:
@@ -139,6 +161,7 @@ class Session:
 
     def wait_for_state(self, name: str | None, *, reels=False) -> str:
         deadline = monotonic() + (PROFILE_WAIT if name else LOGIN_WAIT)
+        flags = {}
         while monotonic() < deadline:
             if self.stop:
                 return self.stop
@@ -162,6 +185,8 @@ class Session:
                     if result:
                         return result
             self.page.wait_for_timeout(500)
+        if reels and not self.stop:
+            reels_diagnostic(self.page.url, name, flags)
         return self.stop or ("UNKNOWN" if name else "LOGIN_TIMEOUT")
 
     def sample(self, name: str, reels: bool, advance: bool) -> tuple[str, dict]:
@@ -172,23 +197,40 @@ class Session:
         early = state(url, {}, name)
         path = f"/{name}" + ("/reels" if reels else "")
         if early or urlsplit(url).path.lower().rstrip("/") != path:
+            if reels and not early:
+                reels_diagnostic(url, name, {})
             return early or "UNKNOWN", {}
         flags = self.page.evaluate(SIGNALS, {"name": name, "advance": path if advance else None})
         if url != self.page.url:
+            if reels and not self.stop:
+                reels_diagnostic(self.page.url, name, {})
             return self.stop or state(self.page.url, {}, name) or "UNKNOWN", {}
         # Some grids unmount the profile header when it scrolls off screen.
         status = state(url, dict(flags, header=True), name, reels=reels)
         if not status and flags.get("auth") and flags.get("busy"):
             status = "LOADING"
+        if reels and not status and not self.stop:
+            # A transient blank frame after a tab change is not a final result.
+            status = self.wait_for_state(name, reels=True)
+            if status == "GRID_VISIBLE":
+                status = "LOADING"  # Resample the new grid without consuming a scroll.
         return self.stop or status or "UNKNOWN", flags
 
 
-def check(session: Session, names: list[str], *, scan=False, max_scrolls=None) -> int:
+def check(session: Session, names: list[str], *, scan=False, max_scrolls=None, resume: Scan | None = None) -> int:
     print("Đăng nhập trực tiếp trong Chromium. Tự nhận diện trong tối đa 10 phút.", flush=True)
     login = session.visit()
     print(f"Login={login}", flush=True)
     if login != "SIGNED_IN":
         return 2
+    if resume is not None:
+        status = scan_profile(session, resume.name, max_scrolls, resume=resume)
+        if status in STOP:
+            print(f"Stopped={status} Remaining=0")
+            return 2
+        completed = int(status == "COMPLETED")
+        print(f"Completed={completed} Incomplete={1 - completed}")
+        return 0 if completed else 1
     visible = checked = completed = 0
     for index, name in enumerate(names, 1):
         status = session.visit(name)
@@ -208,13 +250,13 @@ def check(session: Session, names: list[str], *, scan=False, max_scrolls=None) -
     return 0 if visible == checked else 1
 
 
-def run(names: list[str], *, scan=False, max_scrolls=None) -> int:
+def run(names: list[str], *, scan=False, max_scrolls=None, resume: Scan | None = None) -> int:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=False)
         try:
             context = browser.new_context(accept_downloads=False)
             try:
-                return check(Session(context.new_page()), names, scan=scan, max_scrolls=max_scrolls)
+                return check(Session(context.new_page()), names, scan=scan, max_scrolls=max_scrolls, resume=resume)
             finally:
                 with suppress(Error):
                     context.close()

@@ -129,3 +129,24 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(discover(self.session, scan, 5), "LIMITED")
         self.assertEqual(scan.scrolls, 1)
         self.assertEqual(list(scan.sources), ["abc"])
+
+    def test_reels_without_heading_with_scoped_tiles(self):
+        self.reels = """
+            <script>document.querySelector('header').remove()</script>
+            <a href="/example/reels/video_1/"><canvas></canvas></a>
+            <a href="/example/reel/video_2/"><div role="img" style="height:40px"></div></a>
+            <a href="/reels/audio/"><img width="60" height="60"></a>
+            <a href="/other/reel/video_3/"><canvas></canvas></a>
+        """
+        self.assertEqual(self.session.visit("example", reels=True), "GRID_VISIBLE")
+        status, flags = self.session.sample("example", True, False)
+        self.assertEqual(status, "GRID_VISIBLE")
+        self.assertFalse(flags["header"])
+        self.assertEqual(flags["links"], [["reel", "video_1"], ["reel", "video_2"]])
+
+    def test_unscoped_reel_without_identity_is_unknown(self):
+        self.reels = """
+            <script>document.querySelector('header').remove()</script>
+            <a href="/reel/abc/"><canvas></canvas></a>
+        """
+        self.assertEqual(self.session.visit("example", reels=True), "UNKNOWN")

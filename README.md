@@ -61,6 +61,19 @@ python -m instagram_downloader --scan --max-scrolls 3 $profile
 | `Scan=CANCELLED` | Người dùng đã ngắt lượt quét. |
 | `SAVE_ERROR` | Không thể ghi báo cáo. Kiểm tra quyền ghi và dung lượng đĩa. |
 
+## Tiếp tục khi đã quét xong Posts nhưng Reels bị gián đoạn
+
+Nếu báo cáo v0.2.0 có `Scan=UNKNOWN ReelsTab=UNKNOWN Duplicates=0` và chưa hiện dòng tiến độ của Reels, dùng đường dẫn ở dòng `Report=` của chính lượt đó. Ví dụ dưới đây dùng tên file minh họa.
+
+```powershell
+$report = ".\local\scans\scan_example_abcdefgh.json"
+python -m instagram_downloader --resume-reels $report
+```
+
+Chương trình kiểm tra JSON trước khi mở Chromium, yêu cầu đăng nhập như cũ rồi mở thẳng tab Reels của Profile trong báo cáo. Lệnh này duyệt Reels từ đầu. Chương trình giữ các mã bài đã lưu, gộp bài trùng và tạo một file mới. `Restored` cho biết số mã nạp lại. Có thể thêm `--max-scrolls 3` để giới hạn lượt quét mới. Không dùng cùng URL hoặc `--input`.
+
+Từ v0.2.1 mỗi mục có thêm `sources` để giữ nguồn phân loại khi tiếp tục. Chỉ dùng lệnh này sau khi đã hoàn tất lưới Posts. Nếu tab vẫn báo `UNKNOWN`, dòng `ReelsCheck` cho biết đường dẫn có khớp, có thấy dấu hiệu đăng nhập, tiêu đề, liên kết đúng Profile, số liên kết tiềm năng và số ô có hình. Khi báo lỗi chỉ cần gửi dòng này cùng `Tab=Reels` và `Scan=`.
+
 ## Nhiều Profile trong một phiên
 
 ```powershell
