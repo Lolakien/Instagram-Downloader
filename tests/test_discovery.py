@@ -112,6 +112,7 @@ class DiscoveryTest(unittest.TestCase):
     def test_restricted_fetch_stops_before_next_scroll(self):
         for code, state in ((401, "SIGNED_OUT"), (403, "DENIED"), (429, "LIMITED")):
             session = Session(Mock())
+            session.checking_profile = True
             session.watch(SimpleNamespace(url=ORIGIN + "/data", status=code,
                                           request=SimpleNamespace(resource_type="fetch")))
             self.assertEqual(session.sample("example", False, True), (state, {}))
@@ -127,3 +128,16 @@ class DiscoveryTest(unittest.TestCase):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as exc:
                 main([*options, url])
             self.assertEqual(exc.exception.code, 2)
+
+    def test_login_can_receive_unauthenticated_background_response(self):
+        session = Session(Mock())
+        session.watch(SimpleNamespace(url=ORIGIN + "/data", status=401,
+                                      request=SimpleNamespace(resource_type="fetch")))
+        self.assertIsNone(session.stop)
+
+    def test_grid_temporarily_unmounted(self):
+        self.session.sample.side_effect = [
+            frame("one"), ("LOADING", {}), *[frame("two")] * 4,
+        ]
+        self.assertEqual(discover(self.session, self.scan, None), "COMPLETED")
+        self.assertEqual(list(self.scan.sources), ["one", "two"])

@@ -14,7 +14,7 @@ PROFILE_WAIT = 20
 STOP = {"LIMITED", "VERIFY", "DENIED", "SIGNED_OUT", "UNEXPECTED_SITE",
         "LOGIN_TIMEOUT", "BROWSER_CLOSED", "NETWORK_ERROR", "SAVE_ERROR"}
 
-# Return only page state, never page text, form inputs or session identifiers.
+# Return only grid identifiers and state, never page text, form inputs or session identifiers.
 SIGNALS = r"""({name, advance}) => {
     const shown = e => !!e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
     const visible = sel => Array.from(document.querySelectorAll(sel)).filter(shown);
@@ -53,7 +53,7 @@ SIGNALS = r"""({name, advance}) => {
            !(root.scrollHeight > root.clientHeight && /auto|scroll/.test(getComputedStyle(root).overflowY))) {
         root = root.parentElement;
     }
-    root ??= document.scrollingElement;
+    root ??= document.scrollingElement ?? document.documentElement;
     const bottom = root.scrollHeight - root.scrollTop - root.clientHeight <= 2;
     const busy = has('main [role="progressbar"], main [aria-busy="true"], [role="main"] [role="progressbar"]');
     if (advance && !bottom && !busy && !warning && !password && auth && !missing && !privatePage
@@ -97,6 +97,7 @@ class Session:
     def __init__(self, page: Page):
         self.page = page
         self.stop = None
+        self.checking_profile = False
         page.on("response", self.watch)
 
     def watch(self, response):
@@ -105,12 +106,15 @@ class Session:
             return
         if response.status == 429:
             self.stop = "LIMITED"
-        elif response.status in (401, 403) and response.request.resource_type in ("fetch", "xhr"):
+        elif (self.checking_profile and response.status in (401, 403)
+              and response.request.resource_type in ("fetch", "xhr")):
             self.stop = "SIGNED_OUT" if response.status == 401 else "DENIED"
 
     def visit(self, name: str | None = None, *, reels=False) -> str:
         if self.stop:
             return self.stop
+        # An unauthenticated request is normal while the user is still signing in.
+        self.checking_profile = name is not None
         url = f"{ORIGIN}/{name}/" if name else LOGIN_URL
         if reels:
             url += "reels/"
@@ -174,6 +178,8 @@ class Session:
             return self.stop or state(self.page.url, {}, name) or "UNKNOWN", {}
         # Some grids unmount the profile header when it scrolls off screen.
         status = state(url, dict(flags, header=True), name, reels=reels)
+        if not status and flags.get("auth") and flags.get("busy"):
+            status = "LOADING"
         return self.stop or status or "UNKNOWN", flags
 
 

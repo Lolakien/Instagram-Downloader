@@ -47,13 +47,22 @@ class Scan:
 
 def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> str:
     previous = None
-    stable = stalled = 0
+    stable = stalled = loading = 0
     seen = set()
     while True:
         advance = limit is None or scan.scrolls < limit
         status, frame = session.sample(scan.name, tab == "Reels", advance)
+        if status == "LOADING":
+            # A virtualized grid may briefly remove every tile while loading.
+            loading += 1
+            if loading >= STALL_CHECKS:
+                return "STALLED"
+            stable = 0
+            session.page.wait_for_timeout(INTERVAL_MS)
+            continue
         if status != "GRID_VISIBLE":
             return status
+        loading = 0
         if tab == "Posts" and frame["reelsTab"]:
             scan.reels_tab = "PENDING"
         links = frame["links"]
