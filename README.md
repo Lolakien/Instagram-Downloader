@@ -2,7 +2,7 @@
 
 **Instagram Downloader · GUI và dòng lệnh trên Windows**
 
-Nhập URL Profile một lần để quét lưới chính và tab Reels, gộp các mã bài trùng rồi tải từng bài trong cùng phiên Chromium. Cũng có thể tải từ báo cáo quét đã hoàn tất. Chỉ sử dụng với nội dung bạn có quyền truy cập, tự động hóa và tải xuống.
+Nhập URL Profile một lần để quét lưới chính và tab Reels, gộp các mã bài trùng rồi tải từng bài trong cùng phiên Chromium. Chỉ sử dụng với nội dung bạn có quyền truy cập, tự động hóa và tải xuống.
 
 ## Cài đặt lần đầu
 
@@ -36,13 +36,12 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 | Chế độ | Cách dùng |
 | --- | --- |
 | Quét và tải | Dán một URL Profile, chọn thư mục gốc rồi bấm **Bắt đầu**. Mặc định tải tất cả bài đã quét được. |
-| Chỉ quét | Dán một URL Profile rồi bấm **Quét**. Kết quả nằm trong `local/scans`. Chuyển sang **Từ báo cáo** để dùng lại kết quả. |
-| Từ báo cáo | Bấm **Chọn JSON** và chọn báo cáo quét hoàn tất. Mặc định **Thử 3 bài**. Có thể chuyển sang **Tất cả** hoặc **Giới hạn** trước khi bắt đầu. |
+| Chỉ quét | Dán một URL Profile rồi bấm **Quét**. Kết quả nằm trong `local/scans`. |
 
 - Bốn ô thống kê hiển thị **Tìm thấy**, **Đã lưu**, **Bỏ qua** và **Lỗi**. Dưới thanh tiến độ, xem số bài đã xử lý trên tổng số bài đã chọn, số file mới lưu và thời gian đã chạy. Với **Quét và tải**, giới hạn áp dụng sau khi ứng dụng quét Profile.
 - **Đăng nhập** mở Chromium. **Bắt đầu** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Những lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn đăng xuất, dừng hoặc đóng ứng dụng. Khi gặp yêu cầu xác minh hoặc giới hạn truy cập, hàng đợi dừng.
 - **Tạm dừng** có hiệu lực ở lần cuộn hoặc ranh giới file tiếp theo. Chọn **Tiếp tục** để chạy tiếp. **Dừng** yêu cầu hủy lượt hiện tại và đóng phiên cục bộ. Nếu đang chờ mạng, thao tác này có thể cần thêm thời gian. Các bài đã hoàn tất được giữ nguyên.
-- Tên thư mục được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Để chạy lại từ báo cáo, giữ đúng thư mục gốc để nhận diện bài đã tải. Các file của bài đang dở sẽ được tải lại.
+- Tên thư mục được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Khi tải lại, giữ đúng thư mục gốc để nhận diện bài đã tải. Các file của bài đang dở sẽ được tải lại.
 - Dùng các tab phía trên danh sách để lọc bài theo trạng thái. Chọn **Lỗi** để xem mã lỗi. Bấm **…** trên từng dòng để sao chép mã bài, liên kết hoặc mở thư mục của bài đã lưu hay bỏ qua. Các biểu tượng Post và Reel thể hiện loại bài. Ứng dụng không gửi thêm yêu cầu lấy ảnh xem trước.
 - **Mở thư mục** nằm bên dưới danh sách. **Báo cáo quét** và **Nhật ký tải** ở chân cửa sổ mở các file JSON tương ứng. Khi quét, tiến độ theo số bài tìm thấy. Khi tải, phần trăm tính theo số bài đã xử lý, kể cả bài bỏ qua và bài lỗi.
 
@@ -57,7 +56,7 @@ python -m instagram_downloader --download $profileUrl
 
 Đăng nhập trực tiếp trong Chromium. Để ứng dụng tự chuyển trang và giữ cửa sổ mở. Nếu lượt quét chưa đạt `COMPLETED`, ứng dụng giữ báo cáo và chưa bắt đầu tải. Khi đã có báo cáo quét hoàn tất, dùng cách dưới để không cần quét lại.
 
-## Tải từ báo cáo Phase 2
+## Kiểm thử bằng báo cáo đã lưu (chỉ dùng CLI)
 
 Thay tên file ví dụ bằng đường dẫn `Report=` của lượt quét hoàn tất từ v0.2.1 trở lên. Chọn báo cáo trong `local/scans`, không dùng nhật ký tải trong `local/runs`. Báo cáo được đọc và kiểm tra trước khi đăng nhập. Ứng dụng chỉ mở URL tạo từ mã bài hợp lệ.
 

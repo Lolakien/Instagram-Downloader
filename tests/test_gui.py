@@ -1,4 +1,4 @@
-"""Offscreen desktop interactions, including a Phase 2-sized report."""
+"""Offscreen desktop interactions, including a 1,591-item profile."""
 import json
 import os
 import unittest
@@ -9,6 +9,7 @@ from time import monotonic
 from unittest.mock import patch
 
 from instagram_downloader.discovery import Scan
+from instagram_downloader.download import DownloadOptions, select
 
 HAS_QT = find_spec("PySide6") is not None
 if HAS_QT:
@@ -17,7 +18,7 @@ if HAS_QT:
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QMenu
 
-    from instagram_downloader.gui import ALL, FULL, LIMIT, REPORT, SAMPLE, SCAN, Window
+    from instagram_downloader.gui import ALL, FULL, LIMIT, SAMPLE, SCAN, Window
     from instagram_downloader.gui_worker import Worker
 
 
@@ -36,7 +37,7 @@ class DesktopTest(unittest.TestCase):
         self.window.show()
         self.app.processEvents()
         self.addCleanup(self.close_window)
-        scan = Scan("sample", reels_tab="COMPLETED")
+        self.scan = scan = Scan("sample", reels_tab="COMPLETED")
         scan.collect([("p", f"P{i}") for i in range(1501)], "Posts")
         scan.collect([("reel", f"R{i}") for i in range(90)], "Reels")
         self.report = self.root / "scan_sample.json"
@@ -48,13 +49,13 @@ class DesktopTest(unittest.TestCase):
         self.window.deleteLater()
         self.app.processEvents()
 
-    def load(self, path):
-        self.window.modes.button(REPORT).click()
-        self.window.read_report(path)
-        deadline = monotonic() + 5
-        while self.window.pending is not None and monotonic() < deadline:
-            QTest.qWait(20)
-        self.assertIsNone(self.window.pending)
+    def queue_profile(self, sample=True):
+        w = self.window
+        w.url.setText("https://www.instagram.com/sample/")
+        w.scope.setCurrentIndex(SAMPLE if sample else ALL)
+        entries = select(self.scan, DownloadOptions(sample=w.job.sample))
+        w.receive("queue", (len(self.scan.sources), entries))
+        w.refresh()
 
     def select_tab(self, status):
         tabs = self.window.filter
@@ -79,7 +80,8 @@ class DesktopTest(unittest.TestCase):
         self.assertLess(position(w.folder).x(), position(w.scope).x())
         for field in (w.folder, w.browse, w.scope):
             self.assertLessEqual(abs(position(field).y() - position(w.root).y()), 2)
-        modes = [w.modes.button(i) for i in (SCAN, FULL, REPORT)]
+        modes = [w.modes.button(i) for i in (SCAN, FULL)]
+        self.assertEqual(len(w.modes.buttons()), 2)
         self.assertTrue(modes[1].isChecked())
         self.assertTrue(w.folder.isReadOnly())
         self.assertFalse(w.pause.isVisible())
@@ -96,7 +98,7 @@ class DesktopTest(unittest.TestCase):
         self.assertLess(position(w.open_folder).y(), position(w.run_button).y())
 
     def test_virtual_rows_and_filtered_actions(self):
-        self.load(self.report)
+        self.queue_profile()
         w = self.window
         w.receive("result", (0, "SAVED", 2))
         w.receive("active", (1,))
@@ -142,11 +144,11 @@ class DesktopTest(unittest.TestCase):
         self.assertTrue(w.job.scan_only)
         self.assertTrue(w.scan_folder.isVisible())
         self.assertFalse(w.scope.isVisible())
-        w.last_scan = self.report
-        w.modes.button(REPORT).click()
-        self.assertEqual(w.report_path, self.report)
+        w.modes.button(FULL).click()
+        self.assertEqual(w.scope.currentIndex(), ALL)
+        self.assertFalse(w.job.scan_only)
 
-    def test_scan_to_full_profile_report(self):
+    def test_scan_only_then_full_uses_url(self):
         w = self.window
         w.resize(745, 640)
         w.url.setText("https://www.instagram.com/sample/")
@@ -170,33 +172,25 @@ class DesktopTest(unittest.TestCase):
         self.assertTrue(w.scan_button.isEnabled())
         self.assertTrue(w.start.isVisible())
         self.assertFalse(w.pause.isVisible())
-        w.modes.button(REPORT).click()
-        deadline = monotonic() + 5
-        while w.pending is not None and monotonic() < deadline:
-            QTest.qWait(20)
+        w.modes.button(FULL).click()
         self.assertEqual(w.folder.text(), "Profile_sample")
-        self.assertEqual(w.stats[:2], [1591, 3])
-        w.scope.setCurrentIndex(ALL)
-        self.assertEqual(w.stats[:2], [1591, 1591])
-        self.assertEqual(w.proxy.index(1590, 0).data(), "Reel 1591")
+        self.assertEqual(w.stats[:2], [0, 0])
+        self.assertIsNone(w.job.report)
+        self.assertFalse(w.scan_button.isEnabled())
+        self.assertTrue(w.url.isVisible())
 
-    def test_report_preview_sample_all_and_invalid(self):
-        self.load(self.report)
+    def test_only_profile_urls_can_start(self):
         w = self.window
-        self.assertEqual(w.scope.currentIndex(), SAMPLE)
-        self.assertTrue(w.start.isEnabled())
-        self.assertEqual(w.stats[:2], [1591, 3])
-        self.assertEqual(w.results.rows[1][1], "Reel")
-        w.scope.setCurrentIndex(ALL)
-        self.assertEqual(w.proxy.rowCount(), 1591)
-        self.assertEqual(w.stats[:2], [1591, 1591])
-        self.load(self.root / "missing.json")
-        self.assertFalse(w.start.isEnabled())
-        self.assertFalse(w.results.rows)
-        self.assertIsNone(w.report)
+        for mode in (SCAN, FULL):
+            w.modes.button(mode).click()
+            w.url.setText(str(self.report))
+            self.assertFalse(w.start.isEnabled())
+            w.url.setText("https://www.instagram.com/sample/")
+            self.assertTrue(w.start.isEnabled())
+            self.assertIsNone(w.job.report)
 
     def test_progress_and_errors_filtered(self):
-        self.load(self.report)
+        self.queue_profile()
         w = self.window
         w.receive("active", (0,))
         w.receive("result", (0, "SAVED", 5))
@@ -240,9 +234,8 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(w.isVisible())
 
     def test_queue_updates_leave_ui_available(self):
-        self.load(self.report)
+        self.queue_profile(sample=False)
         w = self.window
-        w.scope.setCurrentIndex(ALL)
         w.worker = Worker()
         for index in range(1591):
             w.worker.notify("active", index)

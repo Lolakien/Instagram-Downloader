@@ -1,6 +1,5 @@
 """Desktop UI. All Playwright work stays on the dedicated session thread."""
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty
 from time import monotonic
@@ -16,15 +15,14 @@ try:
 except ModuleNotFoundError:
     raise SystemExit('Cài giao diện bằng lệnh python -m pip install -e ".[gui]"') from None
 
-from .discovery import OUTPUT, load_for_download
-from .download import DownloadOptions, select
+from .discovery import OUTPUT
 from .gui_view import STYLE, LimitBox, Results, Selector, configure_table, icon
 from .gui_worker import Job, Worker
 from .media import Item
 from .profiles import InputError, username
 from .storage import folder
 
-FULL, SCAN, REPORT = range(3)
+FULL, SCAN = range(2)
 ALL, SAMPLE, LIMIT = range(3)
 HELP = {
     "SIGNED_OUT": "Phiên đã hết. Hãy đăng nhập lại.",
@@ -106,8 +104,6 @@ class Window(QWidget):
         available = self.screen().availableGeometry()
         self.resize(min(940, available.width() - 32), min(930, available.height() - 68))
         self.settings = settings if settings is not None else QSettings("InstagramDownloader", "Desktop")
-        self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scan-reader")
-        self.pending = self.report = self.report_path = None
         self.worker = self.job = self.started = None
         self.last_scan = self.last_run = self.active = None
         self.online = self.busy = self.closing = self.pausing = False
@@ -163,19 +159,14 @@ class Window(QWidget):
         return layout
 
     def _form(self, box):
-        self.source_title = label()
         address = QVBoxLayout()
         address.setSpacing(7)
         box.addLayout(address)
-        address.addWidget(self.source_title)
+        address.addWidget(label("URL Profile Instagram"))
         source = line(address)
         self.url = entry(source, "URL Profile Instagram")
         self.url.setPlaceholderText("https://www.instagram.com/username/")
-        self.input_report = entry(source, "Báo cáo quét")
-        self.input_report.setReadOnly(True)
-        self.input_report.setPlaceholderText("Chọn file scan_…json trong local/scans")
         self.paste = button(source, "Dán", "paste", self.paste_url, "paste")
-        self.pick = button(source, "Chọn JSON", "folder", self.browse_report)
 
         fields = line(box, 14)
         self.save_label = label()
@@ -219,7 +210,7 @@ class Window(QWidget):
         tabs.setContentsMargins(4, 4, 4, 4)
         tabs.setSpacing(2)
         self.modes = QButtonGroup(self)
-        for i, title in ((SCAN, "Chỉ quét"), (FULL, "Quét và tải"), (REPORT, "Từ báo cáo")):
+        for i, title in ((SCAN, "Chỉ quét"), (FULL, "Quét và tải")):
             tab = button(tabs, title, None, lambda checked=False, n=i: self.set_mode(n), "tab")
             tab.setCheckable(True)
             self.modes.addButton(tab, i)
@@ -345,11 +336,6 @@ class Window(QWidget):
             return
         self.mode = mode
         self.modes.button(mode).setChecked(True)
-        self.url.setVisible(mode != REPORT)
-        self.paste.setVisible(mode != REPORT)
-        self.input_report.setVisible(mode == REPORT)
-        self.pick.setVisible(mode == REPORT)
-        self.source_title.setText("Báo cáo quét đã hoàn tất" if mode == REPORT else "URL Profile Instagram")
         self.save_label.setText("Nơi lưu báo cáo quét" if mode == SCAN else "Nơi lưu")
         self.folder_label.setText("Tài khoản" if mode == SCAN else "Tên thư mục")
         self.folder.setAccessibleName(self.folder_label.text())
@@ -357,13 +343,7 @@ class Window(QWidget):
         self.root.setVisible(mode != SCAN)
         self.browse.setVisible(mode != SCAN)
         self.quantity.setVisible(mode != SCAN)
-        if mode == REPORT:
-            latest = self.last_scan
-            if latest and latest != self.report_path and latest.is_file():
-                self.read_report(latest)
-            self.scope.setCurrentIndex(SAMPLE)
-        else:
-            self.scope.setCurrentIndex(ALL)
+        self.scope.setCurrentIndex(ALL)
         self.changed()
 
     def paste_url(self):
@@ -374,45 +354,17 @@ class Window(QWidget):
         if path:
             self.root.setText(str(Path(path)))
 
-    def browse_report(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Chọn báo cáo quét", str(OUTPUT.absolute()),
-                                             "Báo cáo quét (*.json)")
-        if path:
-            self.read_report(Path(path))
-
-    def read_report(self, path):
-        if self.pending:
-            self.pending.cancel()
-        self.report_path = path
-        self.last_scan = None
-        self.report = None
-        self.report_error = None
-        self.input_report.setText(str(path))
-        self.input_report.setCursorPosition(0)
-        self.input_report.setToolTip(str(path))
-        self.pending = self.reader.submit(load_for_download, path)
-        self.scope.setCurrentIndex(SAMPLE)
-        self.changed()
-
     def selection(self):
-        if self.mode == REPORT:
-            if self.pending:
-                raise InputError("Đang kiểm tra báo cáo…")
-            if not self.report:
-                raise InputError(getattr(self, "report_error", None) or "Chọn báo cáo đã quét xong.")
-            name = self.report.name
-        else:
-            try:
-                name = username(self.url.text())
-            except InputError:
-                raise InputError("Nhập một URL Profile hợp lệ." if self.url.text().strip()
-                                 else "Nhập URL để nhận diện thư mục Profile.") from None
+        try:
+            name = username(self.url.text())
+        except InputError:
+            raise InputError("Nhập một URL Profile hợp lệ." if self.url.text().strip()
+                             else "Nhập URL để nhận diện thư mục Profile.") from None
         root = Path(self.root.text().strip())
         if self.mode != SCAN and not root.is_absolute():
             raise InputError("Chọn đường dẫn tuyệt đối cho thư mục gốc.")
-        return Job(name, root, self.report if self.mode == REPORT else None,
-                   self.mode == SCAN, self.scope.currentIndex() == SAMPLE,
-                   self.limit.value() if self.scope.currentIndex() == LIMIT else None)
+        return Job(name, root, scan_only=self.mode == SCAN, sample=self.scope.currentIndex() == SAMPLE,
+                   limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None)
 
     def changed(self):
         if self.busy:
@@ -428,12 +380,6 @@ class Window(QWidget):
         else:
             self.folder.setText(f"@{self.job.name}" if self.mode == SCAN else f"Profile_{self.job.name}")
             self.folder.setCursorPosition(0)
-            if self.job.report:
-                self.last_scan = self.report_path
-                options = DownloadOptions(self.job.report, self.job.limit, self.job.sample)
-                entries = select(self.job.report, options)
-                self.queue(len(self.job.report.sources), entries)
-                self.status.setText(f"Sẵn sàng tải từ báo cáo  ·  @{self.job.name}")
         self.folder.setToolTip(self.folder.text())
         self.root.setToolTip(self.root.text())
         self.controls()
@@ -447,13 +393,13 @@ class Window(QWidget):
         self.active = self.started = None
         self.files = self.elapsed = 0
         self.status.setText("Sẵn sàng")
-        self.last_run = None
+        self.last_scan = self.last_run = None
         self.scan_complete = False
 
     def controls(self):
         stopping = self.worker and self.worker.stopping.is_set()
         locked = self.busy or bool(stopping) or bool(self.worker and not self.online)
-        for widget in [self.url, self.root, self.paste, self.pick, self.browse, self.quantity, *self.modes.buttons()]:
+        for widget in [self.url, self.root, self.paste, self.browse, self.quantity, *self.modes.buttons()]:
             widget.setEnabled(not locked)
         self.login.setEnabled(not locked)
         self.login.setText("Đăng xuất" if self.online else "Đăng nhập")
@@ -545,7 +491,6 @@ class Window(QWidget):
         self.reset()
         self.busy = True
         self.started = monotonic()
-        self.last_scan = self.report_path if self.job.report else None
         if not self.job.scan_only:
             self.settings.setValue("root", str(self.job.root))
         if self.worker:
@@ -684,28 +629,15 @@ class Window(QWidget):
                 title, note = "Không có bài phù hợp", "Chọn một trạng thái khác để xem danh sách."
             elif self.busy:
                 title, note = "Đang chuẩn bị danh sách", "Giữ cửa sổ Chromium mở trong khi ứng dụng chạy."
-            elif self.job and not self.job.report:
+            elif self.job:
                 title = f"@{self.job.name}"
                 note = f'Chọn “{self.start.text()}” để quét cả Posts và Reels.'
-            elif self.mode == REPORT:
-                title, note = "Chọn báo cáo quét", "Bạn có thể tải từ danh sách đã lưu mà không cần quét lại Profile."
             else:
-                title, note = "Chưa có bài nào", "Dán URL Profile hoặc chọn Từ báo cáo để dùng danh sách đã quét."
+                title, note = "Chưa có bài nào", "Dán URL Profile Instagram để quét Posts và Reels."
             self.empty_title.setText(title)
             self.empty_text.setText(note)
 
     def pump(self):
-        if self.pending and self.pending.done() and not self.closing:
-            try:
-                self.report = self.pending.result()
-            except InputError as exc:
-                self.report_error = str(exc)
-            except Exception:
-                self.report_error = "Không đọc được báo cáo quét."
-            finally:
-                self.pending = None
-            if self.mode == REPORT:
-                self.changed()
         if self.worker is None:
             return
         # Bound each update to keep scrolling, painting and Stop responsive.
@@ -724,7 +656,6 @@ class Window(QWidget):
             self.closing = True
             self.stop_session()
             return
-        self.reader.shutdown(wait=False, cancel_futures=True)
         event.accept()
 
 
