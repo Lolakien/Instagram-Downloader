@@ -26,6 +26,7 @@ class Job:
     limit: int | None = None
     resume: bool = False
     lookups: int = DEFAULT_LOOKUPS
+    browser_one: bool = False
 
 
 class Worker(Thread):
@@ -117,7 +118,8 @@ class Worker(Thread):
             if not scan.sources:
                 self.notify("queue", 0, [])
                 return 0
-        options = DownloadOptions(scan, job.limit, job.sample, job.root, repair=job.resume, lookups=job.lookups)
+        options = DownloadOptions(scan, job.limit, job.sample, job.root, repair=job.resume,
+                                  lookups=job.lookups, browser_one=job.resume and job.browser_one)
         return download_profiles(session, [job.name], options)
 
     def _serve(self, session: Session) -> str:

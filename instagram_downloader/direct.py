@@ -10,12 +10,25 @@ from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import Error
 
 from . import access
-from .media import Item, MediaError, _children, _is_album, _is_video, matching_nodes, resolve
+from .media import Item, MediaError, _children, _is_album, _is_video, direct_url, matching_nodes, resolve
 
 DEFAULT_LOOKUPS = 10
 INLINE_GRID = """() => Array.from(document.querySelectorAll('script[type="application/json"]'))
     .map(s => s.textContent).filter(s => s.length < 16000000 &&
         /"shortcode"|"code"/.test(s))"""
+
+
+def payloads(raw):
+    """Instagram may send a prefixed object or a sequence of JSON lines."""
+    text = raw.strip().removeprefix("for (;;);").lstrip()
+    try:
+        yield json.loads(text)
+    except (ValueError, RecursionError):
+        for line in text.splitlines():
+            try:
+                yield json.loads(line.removeprefix("for (;;);"))
+            except (ValueError, RecursionError):
+                continue
 
 
 class Document(HTMLParser):
@@ -25,13 +38,24 @@ class Document(HTMLParser):
         self.code = code
         self.reading = False
         self.nodes = []
+        self.canonical = []
+        self.videos = []
+        self.linked = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "input" and attrs.get("type") == "password":
             raise MediaError("SIGNED_OUT")
         if tag == "script":
-            self.reading = attrs.get("type") == "application/json"
+            self.reading = attrs.get("type") or ""
+        if tag == "link" and attrs.get("rel") == "canonical":
+            self.canonical.append(attrs.get("href"))
+        if tag == "meta":
+            key = attrs.get("property")
+            if key == "og:url":
+                self.canonical.append(attrs.get("content"))
+            if key in ("og:video", "og:video:url", "og:video:secure_url"):
+                self.videos.append(attrs.get("content"))
 
     def handle_endtag(self, tag):
         if tag == "script":
@@ -42,11 +66,35 @@ class Document(HTMLParser):
                 ("try again later", "we restrict certain activity", "we limit how often",
                  "hãy thử lại sau", "thử lại sau", "chúng tôi hạn chế một số hoạt động")):
             raise MediaError("LIMITED")
-        if self.reading and self.code in data:
-            try:
-                self.nodes.extend(matching_nodes(json.loads(data), self.code))
-            except (ValueError, RecursionError):
-                pass
+        if self.reading == "application/json" and self.code in data:
+            for payload in payloads(data):
+                self.nodes.extend(matching_nodes(payload, self.code))
+        if self.reading == "application/ld+json":
+            for payload in payloads(data):
+                self.linked.extend(payload if isinstance(payload, list) else [payload])
+
+    def matches(self, url):
+        if not isinstance(url, str):
+            return False
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            return False
+        parts = parsed.path.strip("/").split("/")
+        return (parsed.scheme == "https" and parsed.netloc.lower() in access.HOSTS
+                and len(parts) in (2, 3) and parts[-2] in ("reel", "reels", "p")
+                and parts[-1] == self.code)
+
+    def reel_metadata(self):
+        # Only trust page-wide metadata when the document identifies this exact Reel.
+        if not self.canonical or not all(self.matches(u) for u in self.canonical):
+            return []
+        urls = list(self.videos)
+        for node in self.linked:
+            if (isinstance(node, dict) and node.get("@type") == "VideoObject"
+                    and ("url" not in node or self.matches(node["url"]))):
+                urls.append(node.get("contentUrl"))
+        return [{"code": self.code, "video_url": url} for url in urls if direct_url(url)]
 
 
 def complete(node, assets):
@@ -61,12 +109,16 @@ def complete(node, assets):
         if not asset.video and not (child.get("media_type") == 1 or
                                     child.get("__typename") == "GraphImage"):
             return False
+        # Direct videos can omit dimensions. Original dimensions sometimes refer
+        # to the poster, so only apply the original-image check to photos.
+        if asset.video:
+            continue
         dimensions = child.get("dimensions") or {}
         if not isinstance(dimensions, dict):
             return False
         w = child.get("original_width") or dimensions.get("width")
         h = child.get("original_height") or dimensions.get("height")
-        if not asset.pixels or (not asset.video and not (w and h)):
+        if not asset.pixels or not (w and h):
             return False
         if type(w) is int and type(h) is int and asset.pixels < w * h:
             return False
@@ -146,7 +198,8 @@ class Grid:
             try:
                 response = request.response()
                 if response and response.status == 200 and "application/json" in response.headers.get("content-type", ""):
-                    self.capture(response.json())
+                    for payload in payloads(response.text()):
+                        self.capture(payload)
             except (Error, ValueError, RecursionError):
                 continue
 
@@ -198,7 +251,17 @@ def lookup(session, item):
         doc = Document(item.code)
         doc.feed(body)
         doc.close()
-        assets = resolve(doc.nodes, item)
+        metadata = doc.reel_metadata() if item.reel else []
+        try:
+            assets = resolve(doc.nodes + metadata, item)
+        except MediaError as exc:
+            if str(exc) == "NO_VIDEO_SOURCE":
+                reason = ("NO_MATCHING_NODE" if not doc.nodes else
+                          "DASH_ONLY" if any(n.get("video_dash_manifest") for n in doc.nodes) else
+                          "UNUSABLE_URL" if any(n.get("video_versions") or n.get("video_url")
+                                                for n in doc.nodes) else "NO_DIRECT_VIDEO")
+                print(f"VideoLookup={reason} Matches={len(doc.nodes)}", flush=True)
+            raise
         if len(assets) == 1 and not assets[0].video and not any(
                 node.get("media_type") == 1 or node.get("__typename") == "GraphImage"
                 or node.get("is_video") is False for node in doc.nodes):

@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 
 from playwright.sync_api import Error
 
-from . import storage
+from . import permalink, storage
 from .access import STOP, Session
 from .discovery import INTERVAL_MS, Scan, scan_and_report
 from .media import Item, MediaError
@@ -24,6 +24,7 @@ class DownloadOptions:
     root: Path | None = None
     repair: bool = False
     lookups: int = DEFAULT_LOOKUPS
+    browser_one: bool = False
 
 
 def select(scan: Scan, options: DownloadOptions) -> list[Item]:
@@ -38,22 +39,26 @@ def select(scan: Scan, options: DownloadOptions) -> list[Item]:
     return items[:options.limit]
 
 
-def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=False) -> int:
+def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=False, browser_one=False) -> int:
     try:
         if storage.already_saved(name, item, root):
             return 0
     except MediaError:
         if not repair or not storage.repairable(storage.folder(name, item, root), item):
             raise
-    if session.requests["lookups"] >= session.lookup_limit and not session.grid.get(item):
+    if not browser_one and session.requests["lookups"] >= session.lookup_limit and not session.grid.get(item):
         raise MediaError("DEFERRED")
     session.page.wait_for_timeout(INTERVAL_MS)
     session.checkpoint()
-    assets = open_item(session, item)
+    if browser_one:
+        check_access(session, item)
+        assets = permalink.open_item(session, item)
+    else:
+        assets = open_item(session, item)
 
     def check():
         session.checkpoint()
-        check_access(session, item)
+        (permalink.check_access if browser_one else check_access)(session, item)
 
     def count_request():
         session.requests["media"] += 1
@@ -64,6 +69,8 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
 
 def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     items = select(scan, options)
+    if options.browser_one:
+        items = items[:1]
     print(f"Profile=@{scan.name} Discovered={len(scan.sources)} Selected={len(items)}", flush=True)
     session.notify("queue", len(scan.sources), items)
     results = []
@@ -78,7 +85,8 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
             count = 0
             try:
                 session.notify("active", index - 1)
-                count = _one(session, scan.name, item, options.root, repair=options.repair)
+                count = _one(session, scan.name, item, options.root, repair=options.repair,
+                             browser_one=options.browser_one)
                 status = "SAVED" if count else "SKIPPED"
                 if count:
                     misses = 0

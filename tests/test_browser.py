@@ -204,6 +204,20 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(len(list(base.rglob("*.png"))), 2)
         self.assertEqual(len(list(base.rglob("*.mp4"))), 2)
 
+    def test_manual_one_reel_uses_page_json_without_scanning_or_opening_next(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch("instagram_downloader.download.RUNS", root / "runs"))
+        scan = Scan("example")
+        scan.collect([("reel", "abc"), ("reel", "next")], "Reels")
+        self.permalinks["/reel/abc/"] = "<script>fetch('/graphql/query')</script>"
+        self.data = {"data": {"items": [{"code": "abc", "video_url": "https://video.fbcdn.net/v"}]}}
+        opts = DownloadOptions(scan, root=root, lookups=0, browser_one=True)
+        with patch("instagram_downloader.storage.httpx.stream", return_value=media_response(MP4)):
+            self.assertEqual(check(self.session, ["example"], download=opts), 0)
+        self.assertEqual(self.visits, ["/accounts/login/", "/reel/abc/"])
+        self.assertEqual(self.session.requests["lookups"], 0)
+        self.assertEqual(len(list(root.rglob("*.mp4"))), 1)
+
     def test_permalinks_refuse_wrong_post_or_warning(self):
         self.permalinks["/p/a/"] = """<script>history.replaceState(null, '', '/p/other/')</script>"""
         with self.assertRaisesRegex(MediaError, "UNEXPECTED_PAGE"):

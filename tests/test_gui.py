@@ -242,6 +242,20 @@ class DesktopTest(unittest.TestCase):
         w.modes.button(SCAN).click()
         self.assertFalse(w.lookups.isVisible())
 
+    def test_manual_browser_is_opt_in_only_on_resume(self):
+        w = self.window
+        w.url.setText("https://www.instagram.com/example/")
+        self.assertEqual(w.scope.findText("Browser (1)"), -1)
+        w.modes.button(RESUME).click()
+        self.assertFalse(w.job.browser_one)
+        w.scope.setCurrentIndex(w.scope.findText("Browser (1)"))
+        self.assertTrue(w.job.browser_one)
+        self.assertFalse(w.lookups.isVisible())
+        self.assertEqual(w.start.text(), "Open 1")
+        w.modes.button(FULL).click()
+        self.assertFalse(w.job.browser_one)
+        self.assertEqual(w.scope.findText("Browser (1)"), -1)
+
     def test_controls_and_graceful_close(self):
         w = self.window
         w.url.setText("https://www.instagram.com/sample/")

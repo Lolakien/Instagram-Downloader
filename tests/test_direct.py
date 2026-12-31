@@ -108,6 +108,58 @@ class DirectTest(unittest.TestCase):
         with self.assertRaisesRegex(MediaError, "RESTRICTED_MEDIA"):
             self.grid.get(POST)
 
+    def test_grid_keeps_best_direct_video_even_when_poster_is_larger(self):
+        self.grid.capture(dict(code=REEL.code, video_url=CDN+"direct.mp4"))
+        self.assertEqual(self.grid.get(REEL)[0].url, CDN+"direct.mp4")
+        self.grid.capture(dict(VIDEO, code=REEL.code, shortcode=None,
+                               original_width=1080, original_height=1920))
+        self.assertEqual(self.grid.get(REEL)[0].url, CDN+"hd.mp4")
+
+    def test_grid_prefixed_and_multiline_json(self):
+        req = Mock(resource_type="fetch", url="https://www.instagram.com/graphql/query")
+        resp = req.response.return_value
+        resp.status = 200
+        resp.headers = {"content-type": "application/json"}
+        resp.text.return_value = 'for (;;);{"data":{}}\n' + json.dumps(dict(VIDEO, code=REEL.code))
+        self.page.evaluate.return_value = []
+        self.grid.finished(req)
+        self.grid.drain(self.page)
+        self.assertEqual(self.grid.get(REEL)[0].url, CDN+"hd.mp4")
+
+    def test_reel_page_metadata_requires_exact_identity_and_valid_source(self):
+        video = '<meta property="og:video:secure_url" content="' + CDN + 'v.mp4?a=1&amp;b=2">'
+        identity = f'<link rel="canonical" href="{REEL.url}">'
+        for markup in [video, identity.replace(REEL.code, "wrong") + video,
+                       identity + video.replace(CDN, "https://example.org/"),
+                       identity + video.replace("a=1", "bytestart=0")]:
+            self.response.text.return_value = markup
+            with self.assertRaisesRegex(MediaError, "NO_VIDEO_SOURCE"):
+                lookup(self.session, REEL)
+        self.response.text.return_value = identity + video
+        self.assertEqual(lookup(self.session, REEL)[0].url, CDN+"v.mp4?a=1&b=2")
+        self.response.text.return_value = identity + video + '<script type="application/json">' + json.dumps(
+            dict(code=REEL.code, is_drm_protected=True)) + '</script>'
+        with self.assertRaisesRegex(MediaError, "RESTRICTED_MEDIA"):
+            lookup(self.session, REEL)
+
+    def test_linked_video_and_stop_on_missing_reels(self):
+        self.response.text.return_value = (f'<meta property="og:url" content="{REEL.url}">'
+            '<script type="application/ld+json">' + json.dumps(
+                {"@type": "VideoObject", "contentUrl": CDN + "linked.mp4"}) + '</script>')
+        self.assertEqual(lookup(self.session, REEL)[0].url, CDN+"linked.mp4")
+        self.response.text.return_value = "<html></html>"
+        scan = Scan("demo")
+        scan.collect([("reel", f"r{i}") for i in range(82)], "Reels")
+        scan.collect([("p", f"p{i}") for i in range(9)], "Posts")
+        result = download_profiles(self.session, ["demo"], DownloadOptions(scan, root=self.root))
+        self.assertEqual(result, 2)
+        self.assertEqual(self.session.requests["lookups"], 3)
+        self.assertEqual(self.session.requests["media"], 0)
+        self.page.goto.assert_not_called()
+        report = json.loads(next((self.root / "logs").glob("*.json")).read_text())
+        self.assertEqual((report["selected"], report["errors"], report["stopped"]),
+                         (91, 3, "REPEATED_FAILURES"))
+
     def test_profile_warning_stops_before_any_request(self):
         self.page.evaluate.return_value = {"auth": True, "warning": True}
         self.assertEqual(self.batch("abc", 10), 2)

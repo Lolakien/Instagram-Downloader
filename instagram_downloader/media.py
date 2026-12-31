@@ -52,7 +52,7 @@ def matching_nodes(payload, code: str):
         if isinstance(obj, list):
             stack.extend(obj)
         elif isinstance(obj, dict):
-            if obj.get("shortcode", obj.get("code")) == code:
+            if (obj.get("shortcode") or obj.get("code")) == code:
                 yield obj
             stack.extend(x for x in obj.values() if isinstance(x, (list, dict)))
 
@@ -115,7 +115,7 @@ def _asset(node: dict, video: bool) -> Asset | None:
 
 def resolve(nodes: list[dict], item: Item) -> list[Asset]:
     """Require a complete ordered album. Never use a video poster as a photo."""
-    matches = [n for n in nodes if n.get("shortcode", n.get("code")) == item.code]
+    matches = [n for n in nodes if (n.get("shortcode") or n.get("code")) == item.code]
     if any(n.get("is_drm_protected") or n.get("is_paid_partnership_restricted") for n in matches):
         raise MediaError("RESTRICTED_MEDIA")
     albums = [_children(n) for n in matches if _is_album(n)]

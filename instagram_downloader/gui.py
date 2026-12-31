@@ -23,7 +23,7 @@ from .profiles import InputError, username
 from .storage import folder
 
 FULL, SCAN, RESUME = range(3)
-ALL, SAMPLE, LIMIT = range(3)
+ALL, SAMPLE, LIMIT, BROWSER_ONE = range(4)
 HELP = {
     "LOOKUP_LIMIT": "Lookup limit reached. Unresolved items remain pending.",
     "REPEATED_FAILURES": "Stopped after 3 consecutive failures. Check the download log.",
@@ -355,7 +355,10 @@ class Window(QWidget):
         self.quantity.setVisible(mode != SCAN)
         self.lookup_label.setVisible(mode != SCAN)
         self.lookups.setVisible(mode != SCAN)
-        if mode != RESUME:
+        if mode == RESUME:
+            self.scope.addItem("Browser (1)")
+        else:
+            self.scope.removeItem(BROWSER_ONE)
             self.scope.setCurrentIndex(ALL)
         self.changed()
 
@@ -378,11 +381,16 @@ class Window(QWidget):
             raise InputError("Choose an absolute path for the save location.")
         return Job(name, root, resume=self.mode == RESUME, scan_only=self.mode == SCAN,
                    sample=self.scope.currentIndex() == SAMPLE, lookups=self.lookups.value(),
+                   browser_one=self.mode == RESUME and self.scope.currentIndex() == BROWSER_ONE,
                    limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None)
 
     def changed(self):
         if self.busy:
             return
+        browser_one = self.mode == RESUME and self.scope.currentIndex() == BROWSER_ONE
+        self.lookups.setVisible(self.mode != SCAN and not browser_one)
+        self.lookup_label.setVisible(self.mode != SCAN and not browser_one)
+        self.start.setText("Open 1" if browser_one else "Start")
         self.limit.setVisible(self.scope.currentIndex() == LIMIT)
         self.reset()
         try:
@@ -659,6 +667,9 @@ class Window(QWidget):
                 title, note = "Preparing your queue", "Keep Chromium open while the app is running."
             elif self.mode == RESUME and self.restored and not selected:
                 title, note = "Nothing pending", "Use Scan & Download to look for new posts and reels."
+            elif self.job and self.job.browser_one:
+                title = "Open one item in Chromium"
+                note = "Opens the first pending item only. The page may send multiple requests."
             elif self.mode == RESUME:
                 title = "Resume downloads"
                 note = ("No extra lookups. Only media cached in this session can download."
