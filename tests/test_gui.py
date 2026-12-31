@@ -226,6 +226,22 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(w.proxy.rowCount(), 1)
         self.assertEqual(w.proxy.index(0, 3).data(), "NO_MEDIA")
 
+    def test_request_budget_and_deferred_items(self):
+        w = self.window
+        self.assertEqual(w.lookups.value(), 10)
+        w.lookups.setValue(0)
+        self.queue_profile()
+        self.assertEqual(w.job.lookups, 0)
+        w.receive("result", (0, "DEFERRED", 0))
+        w.receive("requests", (dict(browser=4, lookups=0, media=0, reused=0), 1))
+        w.refresh()
+        self.assertEqual(w.results.rows[0][2], "WAITING")
+        self.assertEqual(w.stats[4], 0)
+        self.assertIn("Lookups 0", w.hint.text())
+        self.assertIn("Pending 1", w.hint.text())
+        w.modes.button(SCAN).click()
+        self.assertFalse(w.lookups.isVisible())
+
     def test_controls_and_graceful_close(self):
         w = self.window
         w.url.setText("https://www.instagram.com/sample/")

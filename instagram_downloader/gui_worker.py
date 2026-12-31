@@ -9,6 +9,7 @@ from playwright.sync_api import Error
 
 from . import storage
 from .access import STOP, Session, browser_session, state
+from .direct import DEFAULT_LOOKUPS, collect_grid
 from .discovery import Scan, scan_and_report
 from .download import DownloadOptions, download_profiles, select
 from .media import MediaError
@@ -24,6 +25,7 @@ class Job:
     sample: bool = False
     limit: int | None = None
     resume: bool = False
+    lookups: int = DEFAULT_LOOKUPS
 
 
 class Worker(Thread):
@@ -95,10 +97,13 @@ class Worker(Thread):
 
     def _execute(self, session: Session, job: Job) -> int:
         if job.scan_only:
-            status = session.visit(job.name)
-            self.notify("access", status)
-            if status == "GRID_VISIBLE":
-                status = scan_and_report(session, Scan(job.name))
+            session.requests = dict(browser=0, lookups=0, media=0, reused=0)
+            with collect_grid(session, job.name):
+                status = session.visit(job.name)
+                self.notify("access", status)
+                if status == "GRID_VISIBLE":
+                    status = scan_and_report(session, Scan(job.name))
+            self.notify("requests", dict(session.requests), 0)
             if status == "COMPLETED":
                 return 0
             self.notify("halt", status)
@@ -112,7 +117,7 @@ class Worker(Thread):
             if not scan.sources:
                 self.notify("queue", 0, [])
                 return 0
-        options = DownloadOptions(scan, job.limit, job.sample, job.root, repair=job.resume)
+        options = DownloadOptions(scan, job.limit, job.sample, job.root, repair=job.resume, lookups=job.lookups)
         return download_profiles(session, [job.name], options)
 
     def _serve(self, session: Session) -> str:

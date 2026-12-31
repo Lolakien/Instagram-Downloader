@@ -10,7 +10,7 @@ from . import storage
 from .access import STOP, Session
 from .discovery import INTERVAL_MS, Scan, scan_and_report
 from .media import Item, MediaError
-from .permalink import check_access, open_item
+from .direct import DEFAULT_LOOKUPS, Grid, check_access, collect_grid, open_item
 
 RUNS = Path("local/runs")
 HALT = STOP | {"AUTH_UNKNOWN", "UNEXPECTED_PAGE", "RESTRICTED_MEDIA"}
@@ -23,6 +23,7 @@ class DownloadOptions:
     sample: bool = False
     root: Path | None = None
     repair: bool = False
+    lookups: int = DEFAULT_LOOKUPS
 
 
 def select(scan: Scan, options: DownloadOptions) -> list[Item]:
@@ -44,6 +45,8 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
     except MediaError:
         if not repair or not storage.repairable(storage.folder(name, item, root), item):
             raise
+    if session.requests["lookups"] >= session.lookup_limit and not session.grid.get(item):
+        raise MediaError("DEFERRED")
     session.page.wait_for_timeout(INTERVAL_MS)
     session.checkpoint()
     assets = open_item(session, item)
@@ -52,7 +55,11 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
         session.checkpoint()
         check_access(session, item)
 
-    return storage.save(name, item, assets, check, root=root, repair=repair, poll=lambda: session.checkpoint(pause=False))
+    def count_request():
+        session.requests["media"] += 1
+
+    return storage.save(name, item, assets, check, root=root, repair=repair,
+                        poll=lambda: session.checkpoint(pause=False), on_request=count_request)
 
 
 def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
@@ -60,7 +67,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     print(f"Profile=@{scan.name} Discovered={len(scan.sources)} Selected={len(items)}", flush=True)
     session.notify("queue", len(scan.sources), items)
     results = []
-    saved = skipped = errors = files = 0
+    saved = skipped = errors = files = deferred = misses = 0
     stopped = None
     try:
         for index, item in enumerate(items, 1):
@@ -73,6 +80,8 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 session.notify("active", index - 1)
                 count = _one(session, scan.name, item, options.root, repair=options.repair)
                 status = "SAVED" if count else "SKIPPED"
+                if count:
+                    misses = 0
                 saved += bool(count)
                 skipped += not count
                 files += count
@@ -84,10 +93,18 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 else:
                     status = "BROWSER_CLOSED" if session.page.is_closed() else "NETWORK_ERROR"
                 status = session.stop or status
-                errors += 1
+                if status == "DEFERRED":
+                    deferred += 1
+                else:
+                    errors += 1
+                    misses += 1
                 if status in HALT:
                     stopped = status
+                elif misses >= 3:
+                    stopped = "REPEATED_FAILURES"
             session.notify("result", index - 1, status, count)
+            if status not in ("SKIPPED", "DEFERRED"):
+                session.notify("requests", dict(session.requests), deferred)
             results.append({"code": item.code, "result": status, "files": count})
             kind = "Reel" if item.reel else "Post"
             print(f"[{index}/{len(items)}] {kind} {status} Files={count}", flush=True)
@@ -96,9 +113,11 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     except KeyboardInterrupt:
         stopped = "CANCELLED"
 
+    session.notify("requests", dict(session.requests), deferred)
+    print(f"Requests={session.requests} Deferred={deferred}", flush=True)
     if stopped:
         session.notify("halt", stopped)
-        print(f"Stopped={stopped} Remaining={len(items) - len(results)}")
+        print(f"Stopped={stopped} Remaining={len(items) - len(results) + deferred}")
     print(f"Selected={len(items)} Saved={saved} Skipped={skipped} Errors={errors} Files={files}", flush=True)
     try:
         RUNS.mkdir(parents=True, exist_ok=True)
@@ -106,7 +125,8 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                                suffix=".json", delete=False) as file:
             json.dump({"profile": scan.name, "discovered": len(scan.sources), "selected": len(items),
                        "saved": saved, "skipped": skipped, "errors": errors, "files": files,
-                       "stopped": stopped, "results": results}, file, indent=2)
+                       "stopped": stopped, "deferred": deferred, "requests": dict(session.requests),
+                       "results": results}, file, indent=2)
         session.notify("run_report", Path(file.name))
         print(f"DownloadReport={RUNS / Path(file.name).name}")
     except OSError:
@@ -117,20 +137,26 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
         raise KeyboardInterrupt
     if stopped:
         return 2
-    return 1 if errors else 0
+    if deferred:
+        session.notify("halt", "LOOKUP_LIMIT")
+    return 1 if errors or deferred else 0
 
 
 def download_profiles(session: Session, names: list[str], options: DownloadOptions) -> int:
     result = 0
     for name in names:
+        session.requests = dict(browser=0, lookups=0, media=0, reused=0)
+        session.lookup_limit = options.lookups
+        session.checking_profile = True
         scan = options.report
         if scan is None:
-            status = session.visit(name)
-            session.notify("access", status)
-            print(f"Profile=@{name} Access={status}", flush=True)
-            if status == "GRID_VISIBLE":
-                scan = Scan(name)
-                status = scan_and_report(session, scan)
+            with collect_grid(session, name):
+                status = session.visit(name)
+                session.notify("access", status)
+                print(f"Profile=@{name} Access={status}", flush=True)
+                if status == "GRID_VISIBLE":
+                    scan = Scan(name)
+                    status = scan_and_report(session, scan)
             if status != "COMPLETED":
                 session.notify("halt", status)
                 print(f"Download=NOT_STARTED Scan={status}")
@@ -139,6 +165,8 @@ def download_profiles(session: Session, names: list[str], options: DownloadOptio
                 result = 1
                 continue
         else:
+            if not isinstance(session.grid, Grid) or session.grid.name != name:
+                session.grid = Grid(name)
             print(f"Source=REPORT Restored={len(scan.sources)}", flush=True)
         result = max(result, _batch(session, scan, options))
         if result == 2:

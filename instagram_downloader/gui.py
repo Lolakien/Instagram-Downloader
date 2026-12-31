@@ -15,6 +15,7 @@ try:
 except ModuleNotFoundError:
     raise SystemExit('Install the desktop app with python -m pip install -e ".[gui]"') from None
 
+from .direct import DEFAULT_LOOKUPS
 from .gui_view import STYLE, LimitBox, Results, Selector, configure_table, icon
 from .gui_worker import Job, Worker
 from .media import Item
@@ -24,6 +25,10 @@ from .storage import folder
 FULL, SCAN, RESUME = range(3)
 ALL, SAMPLE, LIMIT = range(3)
 HELP = {
+    "LOOKUP_LIMIT": "Lookup limit reached. Unresolved items remain pending.",
+    "REPEATED_FAILURES": "Stopped after 3 consecutive failures. Check the download log.",
+    "AUTH_UNKNOWN": "Could not verify login. Check Chromium before continuing.",
+    "UNEXPECTED_PAGE": "Unexpected response. Check Chromium before continuing.",
     "SIGNED_OUT": "Session expired. Log in again.",
     "LOGIN_TIMEOUT": "Login timed out.",
     "VERIFY": "Instagram requires verification. Check your account before restarting.",
@@ -143,6 +148,7 @@ class Window(QWidget):
         self.root.textChanged.connect(self.changed)
         self.scope.currentIndexChanged.connect(self.changed)
         self.limit.valueChanged.connect(self.changed)
+        self.lookups.valueChanged.connect(self.changed)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.pump)
         self.timer.start(40)
@@ -200,7 +206,7 @@ class Window(QWidget):
         choices.addWidget(self.limit)
         fields.addWidget(self.quantity)
 
-        commands = line(box, 12)
+        commands = line(box, 7)
         frame = QFrame()
         frame.setObjectName("segment")
         tabs = QHBoxLayout(frame)
@@ -213,6 +219,17 @@ class Window(QWidget):
             self.modes.addButton(tab, i)
         commands.addWidget(frame)
         commands.addStretch()
+        self.lookup_label = label("Lookups")
+        self.lookups = LimitBox()
+        self.lookups.setRange(0, 9999)
+        self.lookups.setValue(DEFAULT_LOOKUPS)
+        self.lookups.setFixedWidth(88)
+        self.lookups.setAccessibleName("Maximum extra post requests")
+        tip = "Extra post requests per run. Set 0 to use profile data only. Media transfers are separate."
+        self.lookups.setToolTip(tip)
+        self.lookup_label.setToolTip(tip)
+        commands.addWidget(self.lookup_label)
+        commands.addWidget(self.lookups)
         self.stop = button(commands, "Stop", "stop", self.stop_session, "stop")
         self.pause = button(commands, "Pause", "pause", self.toggle_pause, "primary")
         self.start = button(commands, "Start", "play", self.start_job, "primary")
@@ -336,6 +353,8 @@ class Window(QWidget):
         self.folder_label.setText("Profile" if mode == SCAN else "Folder name")
         self.folder.setAccessibleName(self.folder_label.text())
         self.quantity.setVisible(mode != SCAN)
+        self.lookup_label.setVisible(mode != SCAN)
+        self.lookups.setVisible(mode != SCAN)
         if mode != RESUME:
             self.scope.setCurrentIndex(ALL)
         self.changed()
@@ -358,7 +377,7 @@ class Window(QWidget):
         if not root.is_absolute():
             raise InputError("Choose an absolute path for the save location.")
         return Job(name, root, resume=self.mode == RESUME, scan_only=self.mode == SCAN,
-                   sample=self.scope.currentIndex() == SAMPLE,
+                   sample=self.scope.currentIndex() == SAMPLE, lookups=self.lookups.value(),
                    limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None)
 
     def changed(self):
@@ -391,11 +410,12 @@ class Window(QWidget):
         self.last_scan = self.last_run = None
         self.scan_complete = False
         self.restored = 0
+        self.request_summary = ""
 
     def controls(self):
         stopping = self.worker and self.worker.stopping.is_set()
         locked = self.busy or bool(stopping) or bool(self.worker and not self.online)
-        for widget in [self.url, self.root, self.paste, self.browse, self.quantity, *self.modes.buttons()]:
+        for widget in [self.url, self.root, self.paste, self.browse, self.quantity, self.lookups, *self.modes.buttons()]:
             widget.setEnabled(not locked)
         self.login.setEnabled(not locked)
         self.login.setText("Log out" if self.online else "Log in")
@@ -562,14 +582,21 @@ class Window(QWidget):
                 self.table.scrollTo(self.proxy.mapFromSource(self.results.index(self.active, 0)))
         elif key == "result":
             index, status, files = args
-            self.results.change(index, status, files)
-            self.stats[{"SAVED": 2, "SKIPPED": 3}.get(status, 4)] += 1
+            self.results.change(index, "WAITING" if status == "DEFERRED" else status, files)
+            if status != "DEFERRED":
+                self.stats[{"SAVED": 2, "SKIPPED": 3}.get(status, 4)] += 1
             self.files += files
             self.active = None
         elif key == "paused":
             self.status.setText("Paused")
         elif key == "resumed":
             self.status.setText("Resuming…")
+        elif key == "requests":
+            stats, deferred = args
+            self.request_summary = (f"Browser {stats['browser']}  ·  Lookups {stats['lookups']}"
+                                    f"  ·  Media {stats['media']}")
+            if deferred:
+                self.request_summary += f"  ·  Pending {deferred}"
         elif key == "run_report":
             self.last_run = args[0]
             self.controls()
@@ -620,7 +647,7 @@ class Window(QWidget):
         summary = f"Showing {number(count)} item" + ("" if count == 1 else "s")
         if self.restored:
             summary += f"   ·   {number(self.restored)} already saved"
-        self.hint.setText(self.notice or summary)
+        self.hint.setText(self.notice or self.request_summary or summary)
         self.filter.setEnabled(bool(self.results.rows))
         if count:
             self.pages.setCurrentWidget(self.table)
@@ -634,7 +661,8 @@ class Window(QWidget):
                 title, note = "Nothing pending", "Use Scan & Download to look for new posts and reels."
             elif self.mode == RESUME:
                 title = "Resume downloads"
-                note = "Use the same profile URL and save location. Only missing items will download."
+                note = ("No extra lookups. Only media cached in this session can download."
+                        if self.lookups.value() == 0 else "Use the same profile URL and save location.")
             elif self.job:
                 title = f"@{self.job.name}"
                 note = f'Click {self.start.text()} to scan both posts and reels.'

@@ -126,12 +126,19 @@ def _noop(*args, **kwargs):
 class Session:
     def __init__(self, page: Page, *, notify=_noop, checkpoint=_noop):
         self.history = None
+        self.grid = None
+        self.requests = {}
+        page.on("request", self.count_request)
         self.notify = notify
         self.checkpoint = checkpoint
         self.page = page
         self.stop = None
         self.checking_profile = False
         page.on("response", self.watch)
+
+    def count_request(self, request):
+        if "browser" in self.requests:
+            self.requests["browser"] += 1
 
     def watch(self, response):
         host = urlsplit(response.url).hostname or ""
@@ -217,6 +224,8 @@ class Session:
             if reels and not self.stop:
                 reels_diagnostic(self.page.url, name, {})
             return self.stop or state(self.page.url, {}, name) or "UNKNOWN", {}
+        if self.grid is not None and flags.get("auth") and not self.stop:
+            self.grid.drain(self.page)
         # Some grids unmount the profile header when it scrolls off screen.
         status = state(url, dict(flags, header=True), name, reels=reels)
         if not status and flags.get("auth") and flags.get("busy"):

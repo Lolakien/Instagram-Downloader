@@ -179,25 +179,25 @@ class BrowserTest(unittest.TestCase):
             <a href="/p/abc/"><img width="50" height="60"></a>
         """
         self.reels = THUMB
-        self.permalinks = {
-            "/p/photo/": """<script type="application/json">
-                {"data":{"shortcode":"photo","display_url":"https://img.cdninstagram.com/p"}}
-            </script>""",
-            "/p/album/": """<script type="application/json">
-                {"code":"album","carousel_media_count":2,"carousel_media":[
-                  {"media_type":1,"display_url":"https://img.cdninstagram.com/x"},
-                  {"media_type":2,"video_url":"https://video.fbcdn.net/y"}]}
-            </script>""",
-            "/reel/abc/": """<script>fetch('/graphql/query').then(r=>r.json())</script>""",
-        }
-        self.data = {"data": {"items": [{"code": "wrong", "video_url": "https://video.fbcdn.net/wrong"},
-                                        {"code": "abc", "video_versions": [{"url": "https://video.fbcdn.net/z"}]}]}}
+        image = {"media_type": 1, "original_width": 1080, "original_height": 1350,
+                 "image_versions2": {"candidates": [{"url": "https://img.cdninstagram.com/p",
+                                                    "width": 1080, "height": 1350}]}}
+        video = {"media_type": 2, "video_versions": [
+            {"url": "https://video.fbcdn.net/z", "width": 1080, "height": 1920}]}
+        album = {"code": "album", "carousel_media_count": 2,
+                 "carousel_media": [image, video]}
+        payload = json.dumps([dict(image, code="photo"), album])
+        self.body += f'<script type="application/json">{payload}</script>'
+        self.reels += """<script>fetch('/graphql/query').then(r=>r.json())</script>"""
+        self.data = {"items": [dict(video, code="abc")]}
         with patch("instagram_downloader.storage.httpx.stream", side_effect=[
                 media_response(PNG), media_response(PNG), media_response(MP4), media_response(MP4)]) as http:
             self.assertEqual(check(self.session, ["example"], download=DownloadOptions()), 0)
-            self.assertEqual([c.args[1].rsplit("/", 1)[-1] for c in http.call_args_list], ["p", "x", "y", "z"])
-        self.assertEqual(self.visits, ["/accounts/login/", "/example/", "/example/reels/",
-                                      "/p/photo/", "/p/album/", "/reel/abc/"])
+            self.assertEqual([c.args[1].rsplit("/", 1)[-1] for c in http.call_args_list], ["p", "p", "z", "z"])
+        self.assertEqual(self.visits, ["/accounts/login/", "/example/", "/example/reels/"])
+        self.assertEqual(self.session.requests["lookups"], 0)
+        self.assertEqual(self.session.requests["reused"], 3)
+        self.assertEqual(self.session.requests["media"], 4)
         run, = (base / "runs").glob("*.json")
         summary = json.loads(run.read_text(encoding="utf-8"))
         self.assertEqual((summary["saved"], summary["files"]), (3, 4))

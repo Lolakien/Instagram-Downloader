@@ -116,7 +116,7 @@ def _asset(node: dict, video: bool) -> Asset | None:
 def resolve(nodes: list[dict], item: Item) -> list[Asset]:
     """Require a complete ordered album. Never use a video poster as a photo."""
     matches = [n for n in nodes if n.get("shortcode", n.get("code")) == item.code]
-    if any(n.get("is_drm_protected") for n in matches):
+    if any(n.get("is_drm_protected") or n.get("is_paid_partnership_restricted") for n in matches):
         raise MediaError("RESTRICTED_MEDIA")
     albums = [_children(n) for n in matches if _is_album(n)]
     if albums:

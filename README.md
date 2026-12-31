@@ -47,6 +47,16 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 - **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Continue** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại và đóng phiên.
 - **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc mở thư mục của bài. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.
 
+## Kiểm soát yêu cầu khi tải
+
+Ứng dụng đọc dữ liệu có cấu trúc mà trang Profile đã trả về cho Posts và Reels. Nếu xác định đủ nguồn media của đúng bài, ứng dụng tải file trực tiếp theo thứ tự, không điều hướng Chromium sang từng bài. Dữ liệu nguồn tạm chỉ tồn tại trong bộ nhớ của phiên hiện tại. Sau 30 phút, ứng dụng bỏ qua nguồn đã cũ.
+
+- **Limit** giới hạn số bài được chọn sau khi quét. **Lookups** giới hạn số yêu cầu HTTP bổ sung đến trang bài đăng trong một lượt của một Profile. Mỗi bài cần thêm dữ liệu chỉ được tra cứu một lần, không tự động chuyển hướng hay mở thêm tab. Mặc định là 10. Đây là lựa chọn của ứng dụng, không phải hạn mức do Instagram công bố.
+- Đặt **Lookups = 0** (CLI dùng `--max-lookups 0`) để bỏ qua toàn bộ yêu cầu bổ sung đến trang bài. Khi dùng **Resume** sau khi đóng ứng dụng hoặc tải từ báo cáo JSON, chỉ còn mã bài và thường cần tra cứu lại. Bài chưa giải quyết vì hết lượt vẫn là **Pending** và được ghi là `DEFERRED` trong nhật ký. Kết quả chưa đầy đủ trả về mã 1.
+- **Browser** đếm các yêu cầu do trang Chromium khởi tạo kể từ khi bắt đầu công việc, không gồm đăng nhập. **Media** đếm lượt yêu cầu file. Cả hai nằm ngoài giới hạn **Lookups**. Nhật ký JSON lưu các bộ đếm trong `requests`, gồm cả `reused` (số bài dùng dữ liệu đã có). Đây không phải bộ đếm toàn bộ lưu lượng thiết bị.
+- Dừng khi gặp giới hạn, yêu cầu xác minh, mất quyền truy cập hoặc ba lần tải lỗi liên tiếp. Không tự thử lại khi bị chặn. Nếu Instagram chỉ cung cấp thông tin sau khi chạy JavaScript trên trang riêng, bài có thể không tải được. Hãy xem **Download log** trước khi quyết định chạy lại.
+- Giảm lượt mở trang không bảo đảm tài khoản không bị giới hạn. Chỉ sử dụng khi có quyền tự động truy cập và tải nội dung.
+
 ## Tải toàn bộ từ một URL bằng CLI
 
 Để quét và tải trong cùng phiên, chạy
@@ -67,7 +77,7 @@ $report = ".\local\scans\scan_example_abcdefgh.json"
 python -m instagram_downloader --download --from-report $report --sample
 ```
 
-`--sample` chọn tối đa 3 mã bài, ưu tiên một Post và một Reel nếu có. Loại ảnh, video hoặc carousel của Post chỉ xác định được khi mở bài. Để chọn N mã đầu theo thứ tự quét, thay `--sample` bằng `--limit N`. Bỏ cả hai tùy chọn để tải toàn bộ danh sách đã quét.
+`--sample` chọn tối đa 3 mã bài, ưu tiên một Post và một Reel nếu có. Loại nội dung được xác định từ dữ liệu có sẵn hoặc từ trang bài khi còn lượt tra cứu. Để chọn N mã đầu theo thứ tự quét, thay `--sample` bằng `--limit N`. Bỏ cả hai tùy chọn để tải toàn bộ danh sách đã quét.
 
 ```powershell
 python -m instagram_downloader --download --from-report $report

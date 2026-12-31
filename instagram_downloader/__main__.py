@@ -18,7 +18,10 @@ def main(argv=None) -> int:
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--sample", action="store_true", help="Thử tối đa 3 mục, ưu tiên có cả Post và Reel")
     selection.add_argument("--limit", type=int, metavar="N", help="Chọn N mã bài đầu tiên của mỗi Profile")
+    parser.add_argument("--max-lookups", type=int, help="Số lần đọc bổ sung trang bài mỗi Profile (mặc định 10)")
     args = parser.parse_args(argv)
+    if args.max_lookups is not None and (not args.download or args.max_lookups < 0):
+        parser.error("--max-lookups cần --download và số nguyên không âm.")
     if (args.from_report or args.resume_reels) and (args.urls or args.input):
         parser.error("Khi dùng báo cáo, không nhập thêm URL hoặc --input.")
     if args.max_scrolls is not None and (not (args.scan or args.resume_reels) or args.max_scrolls < 1):
@@ -52,7 +55,9 @@ def main(argv=None) -> int:
         return 2
     try:
         if args.download:
-            return run(names, download=DownloadOptions(report, args.limit, args.sample))
+            from .direct import DEFAULT_LOOKUPS
+            budget = DEFAULT_LOOKUPS if args.max_lookups is None else args.max_lookups
+            return run(names, download=DownloadOptions(report, args.limit, args.sample, lookups=budget))
         if args.resume_reels:
             return run(names, resume=report, max_scrolls=args.max_scrolls)
         return run(names, scan=args.scan, max_scrolls=args.max_scrolls)

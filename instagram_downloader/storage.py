@@ -159,7 +159,8 @@ def repairable(path: Path, item: Item) -> bool:
 
 
 def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None], *,
-         root: Path | None = None, poll: Callable[[], None] | None = None, repair=False) -> int:
+         root: Path | None = None, poll: Callable[[], None] | None = None, repair=False,
+         on_request: Callable[[], None] | None = None) -> int:
     if not assets:
         raise MediaError("NO_MEDIA")
     dest = folder(profile, item, root)
@@ -173,6 +174,8 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
         for i, asset in enumerate(assets, 1):
             check()
             part = temp / f"{i:02d}.part"
+            if on_request:
+                on_request()
             digest = _receive(asset, part, poll)
             ext = validate(part, asset.video)
             name = f"{i:02d}.{ext}"
