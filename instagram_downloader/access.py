@@ -125,6 +125,7 @@ def _noop(*args, **kwargs):
 
 class Session:
     def __init__(self, page: Page, *, notify=_noop, checkpoint=_noop):
+        self.history = None
         self.notify = notify
         self.checkpoint = checkpoint
         self.page = page

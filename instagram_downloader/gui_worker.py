@@ -1,15 +1,18 @@
 """Session and transfer work for the desktop client, independent of Qt."""
-from dataclasses import dataclass
+import sqlite3
+from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, Thread
 
 from playwright.sync_api import Error
 
+from . import storage
 from .access import STOP, Session, browser_session, state
 from .discovery import Scan, scan_and_report
-from .download import DownloadOptions, download_profiles
-from .media import Item
+from .download import DownloadOptions, download_profiles, select
+from .media import MediaError
+from .history import profile_history
 
 
 @dataclass(frozen=True)
@@ -20,15 +23,7 @@ class Job:
     scan_only: bool = False
     sample: bool = False
     limit: int | None = None
-
-    def retry(self, failed: list[Item]) -> "Job":
-        """Build a fresh queue exclusively from the current run's failures."""
-        if not failed or self.scan_only:
-            raise ValueError("No failed downloads to retry")
-        scan = Scan(self.name)
-        for item in failed:
-            scan.collect([("reel" if item.reel else "p", item.code)], "Posts")
-        return Job(self.name, self.root, report=scan)
+    resume: bool = False
 
 
 class Worker(Thread):
@@ -67,9 +62,38 @@ class Worker(Thread):
             # Share the engine's existing Ctrl+C cleanup and partial reports.
             raise KeyboardInterrupt
 
+    def resume_scan(self, job, history):
+        self.notify("restoring")
+        scan = history.restore()
+        if not scan.sources:
+            return None
+        pending = {}
+        for item in select(scan, DownloadOptions()):
+            self.checkpoint()
+            try:
+                if storage.already_saved(job.name, item, job.root):
+                    continue
+            except MediaError:
+                # A managed, damaged album can be repaired during transfer.
+                pass
+            pending[item.code] = scan.sources[item.code]
+        self.notify("restored", len(scan.sources) - len(pending))
+        return replace(scan, sources=pending)
+
     def execute(self, session: Session, job: Job) -> int:
         self.reason = None
         self.checkpoint()
+        try:
+            with profile_history(job.root, job.name, self.checkpoint) as history:
+                session.history = history
+                return self._execute(session, job)
+        except (sqlite3.Error, OSError, ValueError):
+            self.notify("halt", "SAVE_ERROR")
+            return 1
+        finally:
+            session.history = None
+
+    def _execute(self, session: Session, job: Job) -> int:
         if job.scan_only:
             status = session.visit(job.name)
             self.notify("access", status)
@@ -79,12 +103,16 @@ class Worker(Thread):
                 return 0
             self.notify("halt", status)
             return 2 if status in STOP else 1
-        try:
-            job.root.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            self.notify("halt", "SAVE_ERROR")
-            return 1
-        options = DownloadOptions(job.report, job.limit, job.sample, job.root)
+        scan = job.report
+        if job.resume:
+            scan = self.resume_scan(job, session.history)
+            if scan is None:
+                self.notify("halt", "NO_HISTORY")
+                return 1
+            if not scan.sources:
+                self.notify("queue", 0, [])
+                return 0
+        options = DownloadOptions(scan, job.limit, job.sample, job.root, repair=job.resume)
         return download_profiles(session, [job.name], options)
 
     def _serve(self, session: Session) -> str:

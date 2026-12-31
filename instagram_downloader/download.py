@@ -22,6 +22,7 @@ class DownloadOptions:
     limit: int | None = None
     sample: bool = False
     root: Path | None = None
+    repair: bool = False
 
 
 def select(scan: Scan, options: DownloadOptions) -> list[Item]:
@@ -36,9 +37,13 @@ def select(scan: Scan, options: DownloadOptions) -> list[Item]:
     return items[:options.limit]
 
 
-def _one(session: Session, name: str, item: Item, root: Path | None) -> int:
-    if storage.already_saved(name, item, root):
-        return 0
+def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=False) -> int:
+    try:
+        if storage.already_saved(name, item, root):
+            return 0
+    except MediaError:
+        if not repair or not storage.repairable(storage.folder(name, item, root), item):
+            raise
     session.page.wait_for_timeout(INTERVAL_MS)
     session.checkpoint()
     assets = open_item(session, item)
@@ -47,7 +52,7 @@ def _one(session: Session, name: str, item: Item, root: Path | None) -> int:
         session.checkpoint()
         check_access(session, item)
 
-    return storage.save(name, item, assets, check, root=root, poll=lambda: session.checkpoint(pause=False))
+    return storage.save(name, item, assets, check, root=root, repair=repair, poll=lambda: session.checkpoint(pause=False))
 
 
 def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
@@ -66,7 +71,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
             count = 0
             try:
                 session.notify("active", index - 1)
-                count = _one(session, scan.name, item, options.root)
+                count = _one(session, scan.name, item, options.root, repair=options.repair)
                 status = "SAVED" if count else "SKIPPED"
                 saved += bool(count)
                 skipped += not count

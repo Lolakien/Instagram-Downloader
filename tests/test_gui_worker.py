@@ -1,4 +1,5 @@
 """Exercise the real session worker without a network or a desktop."""
+import json
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,8 +11,9 @@ from unittest.mock import Mock, call, patch
 
 from instagram_downloader.access import Session
 from instagram_downloader.discovery import Scan
+from instagram_downloader.history import profile_history
 from instagram_downloader.gui_worker import Job, Worker
-from instagram_downloader.media import Asset, Item
+from instagram_downloader.media import Asset, MediaError
 from instagram_downloader.profiles import ORIGIN
 from tests.media_samples import PNG, media_response
 
@@ -70,24 +72,114 @@ class WorkerTest(unittest.TestCase):
                 self.fail(f"Unexpected exit {args}")
         self.fail(f"Did not receive {expected}")
 
-    def test_retry_only_requested_failure_no_scan_or_limit(self):
-        original = Job("sample", self.root, limit=1)
-        retry = original.retry([Item("r1", True), Item("p2", False)])
-        self.http.side_effect = [media_response(PNG), media_response(PNG)]
-        self.worker.submit(retry)
+    def history(self, scan, status="COMPLETED"):
+        path = self.root / "scans" / f"scan_sample_{status}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(scan.report(status)), encoding="utf-8")
+        return path
+
+    def test_resume_after_restart_skips_saved_before_limit(self):
+        self.http.return_value = media_response(PNG)
+        self.scan.collect([("reel", "reel2"), ("reel", "reel3")], "Reels")
+        self.history(self.scan)
+        self.history(self.scan, "CANCELLED")
+        self.assertEqual(self.worker.execute(Session(self.page), Job("sample", self.job.root, self.scan, limit=1)), 0)
+        self.opened.reset_mock()
+        self.http.return_value = media_response(PNG)
+        self.worker.submit(Job("sample", self.job.root, limit=1, resume=True))
         self.worker.start()
-        self.assertEqual(self.wait_for("queue"), (2, [Item("r1", True), Item("p2", False)]))
+        self.assertEqual(self.wait_for("restored"), (1,))
+        discovered, items = self.wait_for("queue")
+        self.assertEqual([i.code for i in items], ["reel2"])
+        self.assertEqual(self.wait_for("result"), (0, "SAVED", 1))
         self.assertEqual(self.wait_for("done"), (0, None))
         self.visits.assert_called_once_with()
-        self.assertEqual(self.opened.call_count, 2)
+        self.opened.assert_called_once()
 
-    def test_retry_rejects_empty_list(self):
-        with self.assertRaises(ValueError):
-            self.job.retry([])
+    def test_resume_rejects_invalid_and_wrong_profile_without_rescanning(self):
+        self.scan.name = "someone_else"
+        self.history(self.scan)
+        self.history(self.scan, "UNKNOWN").write_text("{", encoding="utf-8")
+        self.worker.submit(Job("sample", self.root, resume=True))
+        self.worker.start()
+        self.assertEqual(self.wait_for("done"), (1, "NO_HISTORY"))
+        self.visits.assert_called_once_with()
+        self.opened.assert_not_called()
 
-    def test_scan_only_has_no_retry(self):
-        with self.assertRaises(ValueError):
-            Job("sample", self.root, scan_only=True).retry([Item("abc", False)])
+    def test_resume_completed_profile_never_opens_media(self):
+        self.history(self.scan)
+        with patch("instagram_downloader.storage.already_saved", return_value=True):
+            self.worker.submit(Job("sample", self.root, resume=True))
+            self.worker.start()
+            self.assertEqual(self.wait_for("queue"), (0, []))
+            self.assertEqual(self.wait_for("done"), (0, None))
+            self.opened.assert_not_called()
+
+    def test_history_merges_across_restarts_and_isolates_profiles_and_roots(self):
+        with profile_history(self.root, "sample", self.worker.checkpoint) as history:
+            history.add([("p", "old"), ("p", "both")], "Posts")
+        with profile_history(self.root, "sample", self.worker.checkpoint) as history:
+            history.add([("reel", "both"), ("reel", "new")], "Reels")
+            items = history.restore().report("COMPLETED")["items"]
+            self.assertEqual([(i["code"], i["type"]) for i in items],
+                             [("old", "Post"), ("both", "Reel"), ("new", "Reel")])
+        for root, name in [(self.root, "other"), (self.root / "elsewhere", "sample")]:
+            with profile_history(root, name, self.worker.checkpoint) as history:
+                self.assertFalse(history.restore().sources)
+
+    def test_resume_failed_and_pending_from_prior_run(self):
+        self.scan.collect([("reel", "next")], "Reels")
+        self.history(self.scan)
+        self.http.return_value = media_response(PNG)
+        self.opened.side_effect = [MediaError("NO_MEDIA"), [Asset("https://img.cdninstagram.com/abc", False)],
+                                   [Asset("https://img.cdninstagram.com/next", False)]]
+        self.worker.submit(Job("sample", self.root, resume=True, limit=1))
+        self.worker.start()
+        self.assertEqual(self.wait_for("result"), (0, "NO_MEDIA", 0))
+        self.assertEqual(self.wait_for("done"), (1, None))
+        self.http.side_effect = [media_response(PNG), media_response(PNG)]
+        self.worker.submit(Job("sample", self.root, resume=True))
+        self.assertEqual([i.code for i in self.wait_for("queue")[1]], ["abc", "next"])
+        self.assertEqual(self.wait_for("done"), (0, None))
+        self.visits.assert_called_once_with()
+
+    def test_resume_repairs_missing_and_wrong_size_only_after_success(self):
+        self.history(self.scan)
+        self.http.side_effect = [media_response(PNG) for _ in range(3)]
+        job = Job("sample", self.root, resume=True)
+        self.worker.submit(job)
+        self.worker.start()
+        self.assertEqual(self.wait_for("done"), (0, None))
+        album = self.root / "Profile_sample/Posts/IG_abc"
+        photo = album / "01.png"
+        photo.unlink()
+        self.worker.submit(job)
+        self.assertEqual(self.wait_for("done"), (0, None))
+        self.assertEqual(photo.read_bytes(), PNG)
+        photo.write_bytes(b"damaged")
+        self.worker.submit(job)
+        self.assertEqual(self.wait_for("done"), (0, None))
+        self.assertEqual(photo.read_bytes(), PNG)
+        self.assertTrue(any(p.read_bytes() == b"damaged"
+                            for p in album.parent.glob(".backup-*/IG_abc/01.png")))
+        photo.write_bytes(b"keep")
+        (album / "notes.txt").write_text("private")
+        self.worker.submit(job)
+        self.assertEqual(self.wait_for("result"), (0, "OUTPUT_CONFLICT", 0))
+        self.assertEqual(photo.read_bytes(), b"keep")
+        self.assertEqual(self.http.call_count, 3)
+
+    def test_import_large_legacy_profile_once_then_resume_without_json(self):
+        scan = Scan("sample", reels_tab="COMPLETED")
+        scan.collect([("p", f"P{i}") for i in range(1501)], "Posts")
+        scan.collect([("reel", f"R{i}") for i in range(90)], "Reels")
+        path = self.history(scan)
+        with profile_history(self.root, "sample", self.worker.checkpoint) as history:
+            self.assertEqual(len(history.restore().sources), 1591)
+        path.unlink()
+        with profile_history(self.root, "sample", self.worker.checkpoint) as history:
+            report = history.restore().report("COMPLETED")
+            self.assertEqual((report["posts"], report["reels"]), (1501, 90))
 
     def test_two_jobs_one_login_and_selected_folder(self):
         self.http.return_value = media_response(PNG)
@@ -156,4 +248,8 @@ class WorkerTest(unittest.TestCase):
         self.assertTrue(path.is_file())
         self.assertEqual(self.wait_for("done"), (0, None))
         self.assertEqual(self.visits.call_args_list, [call(), call("sample")])
+        with profile_history(self.root, "sample", self.worker.checkpoint) as history:
+            self.assertEqual(list(history.restore().sources), ["demo"])
+        with profile_history(self.root / "elsewhere", "sample", self.worker.checkpoint) as history:
+            self.assertFalse(history.restore().sources)
         self.http.assert_not_called()

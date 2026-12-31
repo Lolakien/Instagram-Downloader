@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import Callable
 
 import httpx
@@ -133,13 +133,39 @@ def already_saved(profile: str, item: Item, root: Path | None = None) -> bool:
     return True
 
 
+def repairable(path: Path, item: Item) -> bool:
+    """Only replace an app-owned album with an intact manifest and no extra files."""
+    try:
+        manifest = path / "index.json"
+        if path.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+            return False
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        entries = data["files"]
+        if data["code"] != item.code or not isinstance(entries, list) or not entries:
+            return False
+        allowed = {"index.json"}
+        for i, entry in enumerate(entries, 1):
+            name = entry["name"]
+            if not re.fullmatch(rf"{i:02d}\.(jpg|png|webp|avif|mp4)", name):
+                return False
+            if type(entry["bytes"]) is not int or entry["bytes"] <= 0:
+                return False
+            if not re.fullmatch("[0-9a-f]{64}", entry["sha256"]):
+                return False
+            allowed.add(name)
+        return all(f.name in allowed and not f.is_symlink() and f.is_file() for f in path.iterdir())
+    except (OSError, TypeError, KeyError, ValueError, RecursionError):
+        return False
+
+
 def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None], *,
-         root: Path | None = None, poll: Callable[[], None] | None = None) -> int:
+         root: Path | None = None, poll: Callable[[], None] | None = None, repair=False) -> int:
     if not assets:
         raise MediaError("NO_MEDIA")
     dest = folder(profile, item, root)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
+    replacing = dest.exists()
+    if replacing and not (repair and repairable(dest, item)):
         raise MediaError("OUTPUT_CONFLICT")
     with TemporaryDirectory(prefix=".partial-", dir=dest.parent) as staging:
         temp = Path(staging)
@@ -155,7 +181,19 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
         check()
         (temp / "index.json").write_text(json.dumps({"code": item.code, "files": entries}, indent=2),
                                          encoding="utf-8")
-        if dest.exists():
-            raise MediaError("OUTPUT_CONFLICT")
-        temp.rename(dest)
+        if replacing:
+            if not repairable(dest, item):
+                raise MediaError("OUTPUT_CONFLICT")
+            backup = Path(mkdtemp(prefix=".backup-", dir=dest.parent)) / dest.name
+            dest.rename(backup)
+            try:
+                temp.rename(dest)
+            except OSError:
+                if not dest.exists():
+                    backup.rename(dest)
+                raise
+        else:
+            if dest.exists():
+                raise MediaError("OUTPUT_CONFLICT")
+            temp.rename(dest)
     return len(entries)

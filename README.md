@@ -37,10 +37,12 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 | --- | --- |
 | Scan only | Quét cả Posts và Reels và lưu danh sách trong `local/scans`. |
 | Scan & Download | Quét lại Profile để tìm cả bài mới rồi tải lần lượt. Mặc định **Limit → All**. |
-| Resume | Chọn **Resume → Start** để tải lại tất cả bài **Failed** của lượt hiện tại. |
+| Resume | Dán cùng URL Profile, giữ nguyên **Save location**, chọn **Limit** rồi bấm **Start** để tải những bài còn thiếu. |
 
-- **Resume** chỉ khả dụng khi lượt tải đã dừng hoặc kết thúc và có bài lỗi. Ứng dụng bỏ qua bài đã lưu, đã bỏ qua, đang chờ hoặc bị dừng giữa chừng. Nếu thử lại vẫn lỗi, chỉ các bài còn lỗi mới được giữ lại. **Limit** không áp dụng lần nữa.
-- Danh sách lỗi chỉ nằm trong bộ nhớ. Đổi Profile, đổi nơi lưu, bắt đầu lượt quét hoặc tải mới hay đóng ứng dụng sẽ xóa danh sách này. **Resume** không đọc lịch sử hoặc quét lại Profile.
+- **Resume** dùng lịch sử của cả Posts và Reels trong `Profile_<username>/history.sqlite3`. Mỗi lần quét ghi các mã bài theo thứ tự phát hiện, kể cả khi quét chưa xong. Lịch sử vẫn còn sau khi đóng ứng dụng. **Scan only** ghi lịch sử tại **Save location** và xuất báo cáo JSON trong `local/scans`.
+- Lần khởi tạo lịch sử cho một Profile tại một nơi lưu, ứng dụng nhập các báo cáo quét hoàn tất hợp lệ của Profile đó từ phiên bản cũ trong `local/scans`. Báo cáo cũ không chứa đường dẫn đích, vì vậy hãy chọn đúng thư mục đã tải trước đây.
+- **Resume** bỏ qua bài đã lưu đủ và kiểm tra cả dung lượng lẫn SHA-256. **Limit** áp dụng cho những bài còn thiếu theo thứ tự phát hiện, gồm bài chờ, tải dở, lỗi từ các lượt trước hoặc bị mất file. Chọn **All** để tải toàn bộ phần còn thiếu. Muốn tìm bài mới hoặc quét nốt phần chưa phát hiện, dùng **Scan & Download**.
+- Ứng dụng tải lại từ đầu bài. Nếu album có file hỏng hoặc thiếu, **Resume** chỉ thay thế sau khi tải đủ và giữ bản cũ trong thư mục `.backup-*`. Nếu thiếu thông tin nhận dạng trong `index.json` hoặc có file ngoài danh sách, ứng dụng báo **OUTPUT_CONFLICT** để bảo vệ dữ liệu.
 - **Log in** mở Chromium. **Start** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Các lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn đăng xuất, dừng hoặc đóng ứng dụng.
 - **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Continue** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại và đóng phiên.
 - **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc mở thư mục của bài. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.

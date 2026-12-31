@@ -51,14 +51,16 @@ def load_for_reels(path: Path) -> Scan:
     return _load_report(path, completed=False)
 
 
-def load_for_download(path: Path) -> Scan:
-    return _load_report(path, completed=True)
+def load_for_download(path: Path, *, legacy_only=False) -> Scan:
+    return _load_report(path, completed=True, legacy_only=legacy_only)
 
 
-def _load_report(path: Path, *, completed: bool) -> Scan:
+def _load_report(path: Path, *, completed: bool, legacy_only=False) -> Scan:
     """Use only validated identifiers. Never navigate to a URL from a report."""
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if legacy_only and isinstance(data, dict) and data.get("profile_history"):
+            raise InputError("Already indexed by the desktop application")
         name = data["profile"]
         if not isinstance(name, str) or username(f"{ORIGIN}/{name}/") != name:
             raise ValueError
@@ -125,6 +127,8 @@ def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> st
             scan.reels_tab = "PENDING"
         links = frame["links"]
         scan.collect(links, tab)
+        if getattr(session, "history", None) is not None:
+            session.history.add(links, tab)
         before = len(seen)
         seen.update(code for _, code in links)
         position = (frame["top"], frame["bottom"], len(seen))
@@ -189,6 +193,8 @@ def scan_and_report(session: "Session", scan: Scan, limit: int | None = None, *,
         status = "CANCELLED"
 
     data = scan.report(status)
+    if getattr(session, "history", None) is not None:
+        data["profile_history"] = True
     print(f"Scan={status} ReelsTab={scan.reels_tab} Posts={data['posts']} Reels={data['reels']} "
           f"Duplicates={data['duplicates']} Total={data['total']}", flush=True)
     try:
