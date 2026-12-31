@@ -18,7 +18,7 @@ if HAS_QT:
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QMenu
 
-    from instagram_downloader.gui import ALL, FULL, LIMIT, SAMPLE, SCAN, Window
+    from instagram_downloader.gui import ALL, FULL, LIMIT, RESUME, SAMPLE, SCAN, Window
     from instagram_downloader.gui_worker import Worker
 
 
@@ -80,8 +80,8 @@ class DesktopTest(unittest.TestCase):
         self.assertLess(position(w.folder).x(), position(w.scope).x())
         for field in (w.folder, w.browse, w.scope):
             self.assertLessEqual(abs(position(field).y() - position(w.root).y()), 2)
-        modes = [w.modes.button(i) for i in (SCAN, FULL)]
-        self.assertEqual(len(w.modes.buttons()), 2)
+        modes = [w.modes.button(i) for i in (SCAN, FULL, RESUME)]
+        self.assertEqual(len(w.modes.buttons()), 3)
         self.assertTrue(modes[1].isChecked())
         self.assertTrue(w.folder.isReadOnly())
         self.assertFalse(w.pause.isVisible())
@@ -103,14 +103,14 @@ class DesktopTest(unittest.TestCase):
         w.receive("result", (0, "SAVED", 2))
         w.receive("active", (1,))
         w.refresh()
-        self.assertEqual(w.percent.text(), "33,33%")
-        self.assertEqual(w.proxy.index(0, 1).data(), "2 file")
+        self.assertEqual(w.percent.text(), "33.33%")
+        self.assertEqual(w.proxy.index(0, 1).data(), "2 files")
         self.assertEqual(w.proxy.index(0, 2).data(), "100%")
         self.assertTrue(w.table.horizontalHeader().isHidden())
         self.select_tab("ACTIVE")
         self.assertEqual(w.proxy.rowCount(), 1)
         self.assertEqual(w.proxy.index(0, 0).data(), "Reel 2")
-        self.assertEqual(w.hint.text(), "Hiển thị 1 bài")
+        self.assertEqual(w.hint.text(), "Showing 1 item")
         anchor = w.table.visualRect(w.proxy.index(0, 4)).center()
         QTest.mouseClick(w.table.viewport(), Qt.LeftButton, pos=anchor)
         menu = w.table.findChild(QMenu)
@@ -162,7 +162,7 @@ class DesktopTest(unittest.TestCase):
         w.receive("scanning", ("Posts", 363, 1585))
         w.refresh()
         self.assertEqual(w.bar.maximum(), 0)
-        self.assertEqual(w.counters[0].text(), "1.585")
+        self.assertEqual(w.counters[0].text(), "1,585")
         data = json.loads(self.report.read_text(encoding="utf-8"))
         w.receive("scan_report", ("COMPLETED", self.report, data))
         w.receive("done", (0, None))
@@ -179,9 +179,28 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(w.scan_button.isEnabled())
         self.assertTrue(w.url.isVisible())
 
+    def test_resume_uses_profile_and_pending_limit(self):
+        w = self.window
+        w.url.setText("https://www.instagram.com/sample/")
+        w.scope.setCurrentIndex(LIMIT)
+        w.limit.setValue(2)
+        w.modes.button(RESUME).click()
+        self.assertTrue(w.job.resume)
+        self.assertEqual(w.job.limit, 2)
+        self.assertEqual(w.modes.button(RESUME).text(), "Resume")
+        w.receive("restored", (self.report, 1589))
+        w.receive("queue", (2, select(self.scan, DownloadOptions(limit=2))))
+        w.refresh()
+        self.assertEqual(w.counters[0].text(), "1,591")
+        self.assertEqual(w.counters[3].text(), "1,589")
+        self.assertEqual(w.proxy.rowCount(), 2)
+        w.modes.button(FULL).click()
+        self.assertFalse(w.job.resume)
+        self.assertEqual(w.counters[3].text(), "0")
+
     def test_only_profile_urls_can_start(self):
         w = self.window
-        for mode in (SCAN, FULL):
+        for mode in (SCAN, FULL, RESUME):
             w.modes.button(mode).click()
             w.url.setText(str(self.report))
             self.assertFalse(w.start.isEnabled())
@@ -201,7 +220,7 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(w.bar.value(), w.bar.maximum())
         self.assertIn("5 file", w.progress.text())
         self.assertEqual(w.percent.text(), "100%")
-        self.assertEqual([c.text() for c in w.counters.values()], ["1.591", "1", "1", "1"])
+        self.assertEqual([c.text() for c in w.counters.values()], ["1,591", "1", "1", "1"])
         self.assertIn("3 / 3", w.progress.text())
         self.select_tab("ERROR")
         self.assertEqual(w.proxy.rowCount(), 1)

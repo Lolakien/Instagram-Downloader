@@ -13,7 +13,7 @@ try:
         QVBoxLayout, QWidget,
     )
 except ModuleNotFoundError:
-    raise SystemExit('Cài giao diện bằng lệnh python -m pip install -e ".[gui]"') from None
+    raise SystemExit('Install the desktop app with python -m pip install -e ".[gui]"') from None
 
 from .discovery import OUTPUT
 from .gui_view import STYLE, LimitBox, Results, Selector, configure_table, icon
@@ -22,23 +22,24 @@ from .media import Item
 from .profiles import InputError, username
 from .storage import folder
 
-FULL, SCAN = range(2)
+FULL, SCAN, RESUME = range(3)
 ALL, SAMPLE, LIMIT = range(3)
 HELP = {
-    "SIGNED_OUT": "Phiên đã hết. Hãy đăng nhập lại.",
-    "LOGIN_TIMEOUT": "Hết thời gian đăng nhập.",
-    "VERIFY": "Instagram yêu cầu xác minh. Kiểm tra tài khoản trước khi chạy lại.",
-    "LIMITED": "Instagram đang giới hạn thao tác. Hãy dừng và kiểm tra tài khoản.",
-    "DENIED": "Instagram từ chối truy cập.",
-    "BROWSER_ERROR": "Kiểm tra Chromium bằng lệnh python -m playwright install chromium",
-    "BROWSER_CLOSED": "Đã đóng Chromium.",
-    "SAVE_ERROR": "Kiểm tra dung lượng đĩa và quyền ghi vào thư mục.",
-    "UNKNOWN": "Chưa nhận diện được lưới nội dung.",
-    "PRIVATE": "Profile riêng tư.",
-    "EMPTY": "Profile chưa có bài.",
-    "UNAVAILABLE": "Không tìm thấy Profile.",
-    "NETWORK_ERROR": "Kiểm tra kết nối mạng.",
-    "CANCELLED": "Đã dừng.",
+    "SIGNED_OUT": "Session expired. Log in again.",
+    "LOGIN_TIMEOUT": "Login timed out.",
+    "VERIFY": "Instagram requires verification. Check your account before restarting.",
+    "LIMITED": "Instagram has limited activity. Check your account before continuing.",
+    "DENIED": "Instagram denied access.",
+    "BROWSER_ERROR": "Install Chromium with python -m playwright install chromium",
+    "BROWSER_CLOSED": "Chromium closed.",
+    "SAVE_ERROR": "Check free space and folder permissions.",
+    "UNKNOWN": "Could not detect the profile grid.",
+    "PRIVATE": "Private profile.",
+    "EMPTY": "No posts found.",
+    "UNAVAILABLE": "Profile not found.",
+    "NETWORK_ERROR": "Check your network connection.",
+    "CANCELLED": "Stopped.",
+    "NO_HISTORY": "No completed scan found for this profile. Run Scan & Download first.",
 }
 
 
@@ -90,7 +91,7 @@ def entry(layout, title):
 
 
 def number(n):
-    return f"{n:,}".replace(",", ".")
+    return f"{n:,}"
 
 
 class Window(QWidget):
@@ -124,7 +125,7 @@ class Window(QWidget):
         self.header.addWidget(self.dot)
         self.session = label()
         self.header.addWidget(self.session)
-        self.login = button(self.header, "Đăng nhập", None, self.toggle_login)
+        self.login = button(self.header, "Log in", None, self.toggle_login)
 
         self.body = QVBoxLayout()
         outer.addLayout(self.body, 1)
@@ -137,8 +138,8 @@ class Window(QWidget):
         self.footer = self._strip(outer, "footer")
         self.footer.addWidget(label("Instagram Downloader  ·  Posts + Reels", "small"))
         self.footer.addStretch()
-        self.scan_button = button(self.footer, "Báo cáo quét", "file", lambda: self.show_report(self.last_scan), "link")
-        self.run_button = button(self.footer, "Nhật ký tải", "file", lambda: self.show_report(self.last_run), "link")
+        self.scan_button = button(self.footer, "Scan report", "file", lambda: self.show_report(self.last_scan), "link")
+        self.run_button = button(self.footer, "Download log", "file", lambda: self.show_report(self.last_run), "link")
         self.url.textChanged.connect(self.changed)
         self.root.textChanged.connect(self.changed)
         self.scope.currentIndexChanged.connect(self.changed)
@@ -162,44 +163,44 @@ class Window(QWidget):
         address = QVBoxLayout()
         address.setSpacing(7)
         box.addLayout(address)
-        address.addWidget(label("URL Profile Instagram"))
+        address.addWidget(label("Instagram URL"))
         source = line(address)
-        self.url = entry(source, "URL Profile Instagram")
+        self.url = entry(source, "Instagram URL")
         self.url.setPlaceholderText("https://www.instagram.com/username/")
-        self.paste = button(source, "Dán", "paste", self.paste_url, "paste")
+        self.paste = button(source, "Paste", "paste", self.paste_url, "paste")
 
         fields = line(box, 14)
         self.save_label = label()
         dest = field_row(fields, self.save_label, 2)
-        self.root = entry(dest, "Thư mục gốc")
+        self.root = entry(dest, "Save location")
         self.root.setText(self.settings.value("root", str(Path("downloads").absolute()), type=str))
-        self.scan_folder = entry(dest, "Thư mục báo cáo")
+        self.scan_folder = entry(dest, "Scan folder")
         self.scan_folder.setReadOnly(True)
         self.scan_folder.setText(str(OUTPUT.absolute()))
         self.browse = button(dest, "", "folder", self.browse_root, "browse")
-        self.browse.setAccessibleName("Chọn thư mục gốc")
-        self.browse.setToolTip("Chọn thư mục gốc")
+        self.browse.setAccessibleName("Choose save location")
+        self.browse.setToolTip("Choose save location")
         self.folder_label = label()
-        self.folder = entry(field_row(fields, self.folder_label, 1), "Tên thư mục")
+        self.folder = entry(field_row(fields, self.folder_label, 1), "Folder name")
         self.folder.setReadOnly(True)
         self.folder.setFocusPolicy(Qt.ClickFocus)
-        self.folder.setPlaceholderText("Tự nhận diện")
+        self.folder.setPlaceholderText("Auto-detect")
         self.quantity = QWidget()
         count_box = QVBoxLayout(self.quantity)
         count_box.setContentsMargins(0, 0, 0, 0)
         count_box.setSpacing(7)
-        count_box.addWidget(label("Giới hạn"))
+        count_box.addWidget(label("Limit"))
         choices = line(count_box, 8)
         self.scope = Selector()
-        self.scope.setAccessibleName("Phạm vi tải")
-        self.scope.addItems(["Tất cả", "Thử 3 bài", "Giới hạn"])
+        self.scope.setAccessibleName("Download limit")
+        self.scope.addItems(["All", "Sample 3", "Custom"])
         self.scope.setMinimumWidth(118)
         choices.addWidget(self.scope)
         self.limit = LimitBox()
-        self.limit.setAccessibleName("Số bài đầu tiên")
+        self.limit.setAccessibleName("Number of items")
         self.limit.setRange(1, 999999)
         self.limit.setValue(10)
-        self.limit.setSuffix(" bài")
+        self.limit.setSuffix(" items")
         choices.addWidget(self.limit)
         fields.addWidget(self.quantity)
 
@@ -210,23 +211,23 @@ class Window(QWidget):
         tabs.setContentsMargins(4, 4, 4, 4)
         tabs.setSpacing(2)
         self.modes = QButtonGroup(self)
-        for i, title in ((SCAN, "Chỉ quét"), (FULL, "Quét và tải")):
+        for i, title in ((SCAN, "Scan only"), (FULL, "Scan && Download"), (RESUME, "Resume")):
             tab = button(tabs, title, None, lambda checked=False, n=i: self.set_mode(n), "tab")
             tab.setCheckable(True)
             self.modes.addButton(tab, i)
         commands.addWidget(frame)
         commands.addStretch()
-        self.stop = button(commands, "Dừng", "stop", self.stop_session, "stop")
-        self.pause = button(commands, "Tạm dừng", "pause", self.toggle_pause, "primary")
-        self.start = button(commands, "Bắt đầu", "play", self.start_job, "primary")
+        self.stop = button(commands, "Stop", "stop", self.stop_session, "stop")
+        self.pause = button(commands, "Pause", "pause", self.toggle_pause, "primary")
+        self.start = button(commands, "Start", "play", self.start_job, "primary")
         self.url.returnPressed.connect(self.start.click)
 
     def _metrics(self):
         layout = line(self.body, 12)
         self.cards = []
         self.counters = {}
-        for i, name, color in ((0, "Tìm thấy", "#f4f2fc"), (2, "Đã lưu", "#5ddeba"),
-                               (3, "Bỏ qua", "#ffbc69"), (4, "Lỗi", "#ff809b")):
+        for i, name, color in ((0, "Discovered", "#f4f2fc"), (2, "Downloaded", "#5ddeba"),
+                               (3, "Skipped", "#ffbc69"), (4, "Failed", "#ff809b")):
             card = panel(layout, 1)
             self.cards.append(card)
             card.addWidget(label(name))
@@ -238,7 +239,7 @@ class Window(QWidget):
 
     def _activity(self, box):
         header = line(box)
-        self.status = label("Sẵn sàng", "heading")
+        self.status = label("Ready", "heading")
         self.status.setWordWrap(True)
         header.addWidget(self.status, 1)
         self.percent = label("0%", "percent")
@@ -246,7 +247,6 @@ class Window(QWidget):
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(6)
-        self.scan_complete = False
         box.addWidget(self.bar)
         details = line(box)
         self.progress = label()
@@ -259,11 +259,11 @@ class Window(QWidget):
         listing.setSpacing(0)
         box.addLayout(listing, 1)
         self.filter = QTabBar()
-        self.filter.setAccessibleName("Lọc danh sách")
+        self.filter.setAccessibleName("Filter items")
         self.filter.setExpanding(False)
         self.filter.setDrawBase(False)
-        for name, status in (("Tất cả", ""), ("Đang xử lý", "ACTIVE"), ("Chờ tải", "WAITING"),
-                             ("Đã lưu", "SAVED"), ("Bỏ qua", "SKIPPED"), ("Lỗi", "ERROR")):
+        for name, status in (("All", ""), ("Downloading", "ACTIVE"), ("Pending", "WAITING"),
+                             ("Completed", "SAVED"), ("Skipped", "SKIPPED"), ("Failed", "ERROR")):
             self.filter.setTabData(self.filter.addTab(name), status)
         self.filter.currentChanged.connect(self.filter_rows)
         listing.addWidget(self.filter)
@@ -304,7 +304,7 @@ class Window(QWidget):
         self.hint = label()
         self.hint.setWordWrap(True)
         footer.addWidget(self.hint, 1)
-        self.open_folder = button(footer, "Mở thư mục", "folder", self.open_output, "open")
+        self.open_folder = button(footer, "Open folder", "folder", self.open_output, "open")
 
     def resizeEvent(self, event):
         # Grow the gutters gradually so crossing a breakpoint never hides a row.
@@ -336,21 +336,22 @@ class Window(QWidget):
             return
         self.mode = mode
         self.modes.button(mode).setChecked(True)
-        self.save_label.setText("Nơi lưu báo cáo quét" if mode == SCAN else "Nơi lưu")
-        self.folder_label.setText("Tài khoản" if mode == SCAN else "Tên thư mục")
+        self.save_label.setText("Scan location" if mode == SCAN else "Save location")
+        self.folder_label.setText("Profile" if mode == SCAN else "Folder name")
         self.folder.setAccessibleName(self.folder_label.text())
         self.scan_folder.setVisible(mode == SCAN)
         self.root.setVisible(mode != SCAN)
         self.browse.setVisible(mode != SCAN)
         self.quantity.setVisible(mode != SCAN)
-        self.scope.setCurrentIndex(ALL)
+        if mode != RESUME:
+            self.scope.setCurrentIndex(ALL)
         self.changed()
 
     def paste_url(self):
         self.url.setText(QApplication.clipboard().text().strip())
 
     def browse_root(self):
-        path = QFileDialog.getExistingDirectory(self, "Chọn thư mục gốc", self.root.text())
+        path = QFileDialog.getExistingDirectory(self, "Choose save location", self.root.text())
         if path:
             self.root.setText(str(Path(path)))
 
@@ -358,12 +359,13 @@ class Window(QWidget):
         try:
             name = username(self.url.text())
         except InputError:
-            raise InputError("Nhập một URL Profile hợp lệ." if self.url.text().strip()
-                             else "Nhập URL để nhận diện thư mục Profile.") from None
+            raise InputError("Enter a valid Instagram profile URL." if self.url.text().strip()
+                             else "Enter a profile URL to detect the folder name.") from None
         root = Path(self.root.text().strip())
         if self.mode != SCAN and not root.is_absolute():
-            raise InputError("Chọn đường dẫn tuyệt đối cho thư mục gốc.")
-        return Job(name, root, scan_only=self.mode == SCAN, sample=self.scope.currentIndex() == SAMPLE,
+            raise InputError("Choose an absolute path for the save location.")
+        return Job(name, root, resume=self.mode == RESUME, scan_only=self.mode == SCAN,
+                   sample=self.scope.currentIndex() == SAMPLE,
                    limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None)
 
     def changed(self):
@@ -392,9 +394,10 @@ class Window(QWidget):
         self.filter.setCurrentIndex(0)
         self.active = self.started = None
         self.files = self.elapsed = 0
-        self.status.setText("Sẵn sàng")
+        self.status.setText("Ready")
         self.last_scan = self.last_run = None
         self.scan_complete = False
+        self.restored = 0
 
     def controls(self):
         stopping = self.worker and self.worker.stopping.is_set()
@@ -402,16 +405,14 @@ class Window(QWidget):
         for widget in [self.url, self.root, self.paste, self.browse, self.quantity, *self.modes.buttons()]:
             widget.setEnabled(not locked)
         self.login.setEnabled(not locked)
-        self.login.setText("Đăng xuất" if self.online else "Đăng nhập")
-        self.session.setText("Đã đăng nhập" if self.online else "Chưa đăng nhập")
+        self.login.setText("Log out" if self.online else "Log in")
+        self.session.setText("Logged in" if self.online else "Logged out")
         self.dot.setStyleSheet("color:#58dfb4" if self.online else "color:#efbc70")
         self.start.setEnabled(not locked and self.job is not None)
-        self.start.setText("Quét" if self.mode == SCAN else "Tải 3 bài thử" if self.scope.currentIndex() == SAMPLE
-                           else "Bắt đầu")
         self.start.setVisible(not self.busy)
         self.pause.setVisible(self.busy)
         self.pause.setEnabled(bool(self.busy and self.online and not stopping))
-        self.pause.setText("Tiếp tục" if self.pausing else "Tạm dừng")
+        self.pause.setText("Resume" if self.pausing else "Pause")
         self.pause.setIcon(icon("play" if self.pausing else "pause"))
         self.stop.setEnabled(bool(self.worker and (self.busy or not self.online) and not stopping))
         self.open_folder.setEnabled(self.job is not None or self.mode == SCAN)
@@ -433,11 +434,11 @@ class Window(QWidget):
         item = Item(code, kind == "Reel")
         menu = QMenu(self.table)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        menu.addAction("Sao chép mã bài", lambda: QApplication.clipboard().setText(code))
-        menu.addAction("Sao chép liên kết", lambda: QApplication.clipboard().setText(item.url))
+        menu.addAction("Copy ID", lambda: QApplication.clipboard().setText(code))
+        menu.addAction("Copy link", lambda: QApplication.clipboard().setText(item.url))
         if self.job and status in ("SAVED", "SKIPPED"):
             path = folder(self.job.name, item, self.job.root)
-            menu.addAction("Mở thư mục bài", lambda: self.open_path(path))
+            menu.addAction("Open item folder", lambda: self.open_path(path))
         menu.popup(self.table.viewport().mapToGlobal(point))
 
     def open_output(self):
@@ -458,7 +459,7 @@ class Window(QWidget):
             if not path.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
                 raise OSError
         except OSError:
-            self.notice = "Không mở được thư mục. Kiểm tra đường dẫn."
+            self.notice = "Cannot open folder. Check the path."
         else:
             self.notice = ""
         self.refresh()
@@ -466,7 +467,7 @@ class Window(QWidget):
     def show_report(self, path):
         if (not path or path.suffix.lower() != ".json" or not path.is_file()
                 or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.absolute())))):
-            self.notice = "Không mở được báo cáo."
+            self.notice = "Cannot open report."
         else:
             self.notice = ""
         self.refresh()
@@ -475,7 +476,7 @@ class Window(QWidget):
         self.worker = Worker()
         if job:
             self.worker.submit(job)
-        self.status.setText("Đăng nhập trực tiếp trong Chromium")
+        self.status.setText("Log in to Instagram in Chromium")
         self.worker.start()
         self.controls()
 
@@ -494,11 +495,11 @@ class Window(QWidget):
         if not self.job.scan_only:
             self.settings.setValue("root", str(self.job.root))
         if self.worker:
-            self.status.setText("Đang chuẩn bị…")
+            self.status.setText("Preparing…")
             try:
                 self.worker.submit(self.job)
             except RuntimeError:
-                self.finish("Đang đóng phiên. Hãy mở lại sau khi đã đóng.")
+                self.finish("Closing session. Try again once it has closed.")
                 return
         else:
             self.connect_browser(self.job)
@@ -511,20 +512,20 @@ class Window(QWidget):
         self.pausing = not self.pausing
         if self.pausing:
             self.worker.paused.set()
-            self.status.setText("Đang chờ tạm dừng…")
+            self.status.setText("Pausing…")
         else:
             self.worker.paused.clear()
-            self.status.setText("Đang tiếp tục…")
+            self.status.setText("Resuming…")
         self.controls()
 
     def stop_session(self):
         if self.worker:
             self.worker.stop()
-            self.status.setText("Đang đóng phiên…")
+            self.status.setText("Closing session…")
             self.controls()
 
     def queue(self, discovered, items):
-        self.stats[:2] = [discovered, len(items)]
+        self.stats[:2] = [discovered + self.restored, len(items)]
         self.results.replace([[i.code, "Reel" if i.reel else "Post", "WAITING", 0] for i in items])
 
     def finish(self, text):
@@ -541,27 +542,32 @@ class Window(QWidget):
     def receive(self, key, args):
         if key == "online":
             self.online = True
-            self.status.setText("Đang chuẩn bị…" if self.busy else "Sẵn sàng")
+            self.status.setText("Preparing…" if self.busy else "Ready")
             self.controls()
         elif key == "access" and args[0] == "GRID_VISIBLE":
-            self.status.setText("Đang quét Posts…")
+            self.status.setText("Scanning Posts…")
         elif key == "scanning":
             tab, scroll, self.stats[0] = args
-            self.status.setText(f"Đang quét {tab}  ·  Lần cuộn {number(scroll)}")
+            self.status.setText(f"Scanning {tab}  ·  Scroll {number(scroll)}")
         elif key == "scan_report":
             status, self.last_scan, data = args
             self.stats[0] = data["total"]
             if self.mode == SCAN or status != "COMPLETED":
                 self.results.replace([[i["code"], i["type"], "SCANNED", 0] for i in data["items"]])
             self.controls()
+        elif key == "restoring":
+            self.status.setText("Checking saved items…")
+        elif key == "restored":
+            self.last_scan, self.restored = args
+            self.controls()
         elif key == "queue":
             self.queue(*args)
-            self.status.setText("Đang tải…")
+            self.status.setText("Downloading…")
         elif key == "active":
             self.active = args[0]
             self.results.change(self.active, "ACTIVE")
             kind = self.results.rows[self.active][1]
-            self.status.setText(f"Đang xử lý {kind} {number(self.active + 1)}")
+            self.status.setText(f"Downloading {kind} {number(self.active + 1)}")
             if self.filter.currentIndex() == 0:
                 self.table.scrollTo(self.proxy.mapFromSource(self.results.index(self.active, 0)))
         elif key == "result":
@@ -571,25 +577,26 @@ class Window(QWidget):
             self.files += files
             self.active = None
         elif key == "paused":
-            self.status.setText("Đã tạm dừng")
+            self.status.setText("Paused")
         elif key == "resumed":
-            self.status.setText("Đang tiếp tục…")
+            self.status.setText("Resuming…")
         elif key == "run_report":
             self.last_run = args[0]
             self.controls()
         elif key == "done":
             code, reason = args
             if code:
-                self.finish(HELP.get(reason, reason or "Có bài tải lỗi. Chọn bộ lọc Lỗi để kiểm tra."))
+                self.finish(HELP.get(reason, reason or "Some downloads failed. Select Failed for details."))
             else:
                 self.scan_complete = self.mode == SCAN
-                self.finish("Đã quét xong" if self.scan_complete else "Đã hoàn tất")
+                self.finish("Scan complete" if self.scan_complete else "All items already saved"
+                            if self.restored and not self.stats[1] else "Completed")
         elif key == "closed":
             reason = args[0]
             self.online = False
             self.worker = None
             if reason == "CANCELLED" and not self.busy:
-                self.finish("Đã đóng phiên")
+                self.finish("Session closed")
             else:
                 self.finish(f"{HELP[reason]}  ({reason})" if reason in HELP else reason)
             if self.closing:
@@ -601,39 +608,46 @@ class Window(QWidget):
 
     def refresh(self):
         for i, counter in self.counters.items():
-            counter.setText(number(self.stats[i]))
+            counter.setText(number(self.stats[i] + (self.restored if i == 3 else 0)))
         found, selected, saved, skipped, errors = self.stats
         n = saved + skipped + errors
         if self.started is not None:
             self.elapsed = int(monotonic() - self.started)
         scanning = self.busy and not selected
-        percent = n * 100 / selected if selected else 100 if self.scan_complete else 0
-        percent_text = f"{percent:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+        percent = n * 100 / selected if selected else 100 if self.scan_complete or self.restored else 0
+        percent_text = f"{percent:.2f}".rstrip("0").rstrip(".")
         self.percent.setText("…" if scanning else f"{percent_text}%")
         self.bar.setRange(0, 0 if scanning else 10000)
         self.bar.setValue(round(percent * 100))
         hours, seconds = divmod(self.elapsed, 3600)
         self.timer_text.setText(f"{hours:02d}:{seconds // 60:02d}:{seconds % 60:02d}")
         if selected:
-            self.progress.setText(f"{number(n)} / {number(selected)} bài đã chọn   ·   {number(self.files)} file")
+            self.progress.setText(f"{number(n)} / {number(selected)} items   ·   {number(self.files)} file"
+                                  + ("" if self.files == 1 else "s"))
         else:
-            self.progress.setText(f"{number(found)} bài tìm thấy")
+            self.progress.setText(f"{number(found)} items discovered")
         count = self.proxy.rowCount()
-        self.hint.setText(self.notice or f"Hiển thị {number(count)} bài")
+        summary = f"Showing {number(count)} item" + ("" if count == 1 else "s")
+        if self.restored:
+            summary += f"   ·   {number(self.restored)} already saved"
+        self.hint.setText(self.notice or summary)
         self.filter.setEnabled(bool(self.results.rows))
         if count:
             self.pages.setCurrentWidget(self.table)
         else:
             self.pages.setCurrentWidget(self.empty)
             if self.results.rows:
-                title, note = "Không có bài phù hợp", "Chọn một trạng thái khác để xem danh sách."
+                title, note = "No matching items", "Select a different filter to see more items."
             elif self.busy:
-                title, note = "Đang chuẩn bị danh sách", "Giữ cửa sổ Chromium mở trong khi ứng dụng chạy."
+                title, note = "Preparing your queue", "Keep Chromium open while the app is running."
+            elif self.mode == RESUME:
+                title = "Resume downloads"
+                note = "Use the same profile URL and save location. Only missing items will download."
             elif self.job:
                 title = f"@{self.job.name}"
-                note = f'Chọn “{self.start.text()}” để quét cả Posts và Reels.'
+                note = f'Click {self.start.text()} to scan both posts and reels.'
             else:
-                title, note = "Chưa có bài nào", "Dán URL Profile Instagram để quét Posts và Reels."
+                title, note = "No items yet", "Paste an Instagram profile URL to scan posts and reels."
             self.empty_title.setText(title)
             self.empty_text.setText(note)
 

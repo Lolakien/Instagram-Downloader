@@ -35,15 +35,15 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 
 | Chế độ | Cách dùng |
 | --- | --- |
-| Quét và tải | Dán một URL Profile, chọn thư mục gốc rồi bấm **Bắt đầu**. Mặc định tải tất cả bài đã quét được. |
-| Chỉ quét | Dán một URL Profile rồi bấm **Quét**. Kết quả nằm trong `local/scans`. |
+| Scan only | Quét cả Posts và Reels và lưu danh sách trong `local/scans`. |
+| Scan & Download | Quét lại Profile để tìm cả bài mới rồi tải lần lượt. Mặc định **Limit → All**. |
+| Resume | Dùng cùng URL Profile và **Save location**, chọn **Resume → Start** để tải tiếp các bài còn thiếu. Không cần chọn JSON hay từng bài. |
 
-- Bốn ô thống kê hiển thị **Tìm thấy**, **Đã lưu**, **Bỏ qua** và **Lỗi**. Dưới thanh tiến độ, xem số bài đã xử lý trên tổng số bài đã chọn, số file mới lưu và thời gian đã chạy. Với **Quét và tải**, giới hạn áp dụng sau khi ứng dụng quét Profile.
-- **Đăng nhập** mở Chromium. **Bắt đầu** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Những lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn đăng xuất, dừng hoặc đóng ứng dụng. Khi gặp yêu cầu xác minh hoặc giới hạn truy cập, hàng đợi dừng.
-- **Tạm dừng** có hiệu lực ở lần cuộn hoặc ranh giới file tiếp theo. Chọn **Tiếp tục** để chạy tiếp. **Dừng** yêu cầu hủy lượt hiện tại và đóng phiên cục bộ. Nếu đang chờ mạng, thao tác này có thể cần thêm thời gian. Các bài đã hoàn tất được giữ nguyên.
-- Tên thư mục được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Khi tải lại, giữ đúng thư mục gốc để nhận diện bài đã tải. Các file của bài đang dở sẽ được tải lại.
-- Dùng các tab phía trên danh sách để lọc bài theo trạng thái. Chọn **Lỗi** để xem mã lỗi. Bấm **…** trên từng dòng để sao chép mã bài, liên kết hoặc mở thư mục của bài đã lưu hay bỏ qua. Các biểu tượng Post và Reel thể hiện loại bài. Ứng dụng không gửi thêm yêu cầu lấy ảnh xem trước.
-- **Mở thư mục** nằm bên dưới danh sách. **Báo cáo quét** và **Nhật ký tải** ở chân cửa sổ mở các file JSON tương ứng. Khi quét, tiến độ theo số bài tìm thấy. Khi tải, phần trăm tính theo số bài đã xử lý, kể cả bài bỏ qua và bài lỗi.
+- **Resume** tự tìm lần quét hoàn tất hợp lệ gần nhất của đúng Profile trong `local/scans`. Giữ thư mục này khi cập nhật ứng dụng. Nếu chưa quét xong lần nào, chọn **Scan & Download**. Muốn tìm bài đăng mới, cũng dùng **Scan & Download**.
+- Khi tiếp tục, ứng dụng kiểm tra file đã lưu, tính bài nguyên vẹn vào **Skipped**, rồi áp dụng **Limit** cho các bài còn lại. Bài chưa hoàn tất được tải lại từ đầu bài. Nếu thư mục đã tồn tại nhưng file bị hỏng hoặc thiếu, ứng dụng báo **OUTPUT_CONFLICT** để tránh ghi đè. Danh sách và thanh tiến độ của **Resume** chỉ theo dõi lượt tải bổ sung.
+- **Log in** mở Chromium. **Start** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Các lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn đăng xuất, dừng hoặc đóng ứng dụng.
+- **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Resume** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại và đóng phiên. Sau khi dừng hoặc mở lại ứng dụng, dùng chế độ **Resume** ở bên trái.
+- **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc mở thư mục của bài. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.
 
 ## Tải toàn bộ từ một URL bằng CLI
 

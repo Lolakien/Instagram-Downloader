@@ -1,14 +1,17 @@
 """Session and transfer work for the desktop client, independent of Qt."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, Thread
 
 from playwright.sync_api import Error
 
+from . import discovery, storage
 from .access import STOP, Session, browser_session, state
 from .discovery import Scan, scan_and_report
-from .download import DownloadOptions, download_profiles
+from .download import DownloadOptions, download_profiles, select
+from .media import MediaError
+from .profiles import InputError
 
 
 @dataclass(frozen=True)
@@ -19,6 +22,7 @@ class Job:
     scan_only: bool = False
     sample: bool = False
     limit: int | None = None
+    resume: bool = False
 
 
 class Worker(Thread):
@@ -57,6 +61,38 @@ class Worker(Thread):
             # Share the engine's existing Ctrl+C cleanup and partial reports.
             raise KeyboardInterrupt
 
+    def resume_scan(self, job: Job) -> Scan | None:
+        """Validate history for this profile and apply limits only after checking files."""
+        self.notify("restoring")
+        candidates = []
+        for path in discovery.OUTPUT.glob(f"scan_{job.name}_*.json"):
+            self.checkpoint()
+            try:
+                candidates.append((path.stat().st_mtime_ns, path))
+            except OSError:
+                continue
+        for _, path in sorted(candidates, reverse=True):
+            self.checkpoint()
+            try:
+                scan = discovery.load_for_download(path)
+            except InputError:
+                continue
+            if scan.name != job.name:
+                continue
+            pending = {}
+            for item in select(scan, DownloadOptions()):
+                self.checkpoint()
+                try:
+                    if storage.already_saved(job.name, item, job.root):
+                        continue
+                except MediaError:
+                    # The transfer loop reports conflicts without overwriting files.
+                    pass
+                pending[item.code] = scan.sources[item.code]
+            self.notify("restored", path, len(scan.sources) - len(pending))
+            return replace(scan, sources=pending)
+        return None
+
     def execute(self, session: Session, job: Job) -> int:
         self.reason = None
         self.checkpoint()
@@ -69,12 +105,21 @@ class Worker(Thread):
                 return 0
             self.notify("halt", status)
             return 2 if status in STOP else 1
+        scan = job.report
+        if job.resume:
+            scan = self.resume_scan(job)
+            if scan is None:
+                self.notify("halt", "NO_HISTORY")
+                return 1
+            if not scan.sources:
+                self.notify("queue", 0, [])
+                return 0
         try:
             job.root.mkdir(parents=True, exist_ok=True)
         except OSError:
             self.notify("halt", "SAVE_ERROR")
             return 1
-        options = DownloadOptions(job.report, job.limit, job.sample, job.root)
+        options = DownloadOptions(scan, job.limit, job.sample, job.root)
         return download_profiles(session, [job.name], options)
 
     def _serve(self, session: Session) -> str:

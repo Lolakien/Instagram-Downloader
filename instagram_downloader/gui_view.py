@@ -96,8 +96,8 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 QToolTip { background:#272b39; color:#eff0ff; border:1px solid #484a60; padding:5px; }
 """
 
-LABELS = {"WAITING": "Chờ tải", "ACTIVE": "Đang xử lý", "SCANNED": "Đã quét",
-          "SAVED": "Đã lưu", "SKIPPED": "Bỏ qua", "STOPPED": "Đã dừng"}
+LABELS = {"WAITING": "Pending", "ACTIVE": "Downloading", "SCANNED": "Scanned",
+          "SAVED": "Completed", "SKIPPED": "Skipped", "STOPPED": "Stopped"}
 COLORS = {"WAITING": "#bcc0d0", "ACTIVE": "#c8abff", "SCANNED": "#95bfff",
           "SAVED": "#58dfb4", "SKIPPED": "#efc77d", "STOPPED": "#a9adc0"}
 
@@ -129,7 +129,7 @@ class LimitBox(QSpinBox):
 
 
 class Results(QAbstractTableModel):
-    headers = ("Bài", "Đã lưu", "Tiến độ", "Trạng thái", "Thao tác")
+    headers = ("Item", "Completed", "Progress", "Status", "Actions")
 
     def __init__(self):
         super().__init__()
@@ -161,14 +161,14 @@ class Results(QAbstractTableModel):
         code, kind, status, count = self.rows[i]
         if role == Qt.DisplayRole:
             progress = {"SAVED": "100%", "ACTIVE": "…"}.get(status, "—")
-            return (f"{kind} {i + 1}", f"{count} file" if count else "—", progress,
+            return (f"{kind} {i + 1}", f"{count} file" + ("s" if count != 1 else "") if count else "—", progress,
                     LABELS.get(status, status), "…")[col]
         if role == Qt.UserRole:
             return status if status in LABELS else "ERROR"
         if role == Qt.UserRole + 1:
             return code, kind
         if role == Qt.ToolTipRole:
-            return {3: status, 4: "Thao tác"}.get(col, code)
+            return {3: status, 4: "Actions"}.get(col, code)
         if role == Qt.AccessibleTextRole and col == 0:
             return f"{kind} {i + 1}, ID {code}"
 

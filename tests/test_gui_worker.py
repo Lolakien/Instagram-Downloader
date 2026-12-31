@@ -1,4 +1,5 @@
 """Exercise the real session worker without a network or a desktop."""
+import json
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -69,6 +70,49 @@ class WorkerTest(unittest.TestCase):
             if event == "closed":
                 self.fail(f"Unexpected exit {args}")
         self.fail(f"Did not receive {expected}")
+
+    def history(self, scan, status="COMPLETED"):
+        path = self.root / "scans" / f"scan_sample_{status}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(scan.report(status)), encoding="utf-8")
+        return path
+
+    def test_resume_after_restart_skips_saved_before_limit(self):
+        self.http.return_value = media_response(PNG)
+        self.assertEqual(self.worker.execute(Session(self.page), self.job), 0)
+        self.scan.collect([("reel", "reel2"), ("reel", "reel3")], "Reels")
+        history = self.history(self.scan)
+        self.history(self.scan, "CANCELLED")
+        self.opened.reset_mock()
+        self.http.return_value = media_response(PNG)
+        self.worker.submit(Job("sample", self.job.root, limit=1, resume=True))
+        self.worker.start()
+        self.assertEqual(self.wait_for("restored"), (history, 1))
+        discovered, items = self.wait_for("queue")
+        self.assertEqual([i.code for i in items], ["reel2"])
+        self.assertEqual(self.wait_for("result"), (0, "SAVED", 1))
+        self.assertEqual(self.wait_for("done"), (0, None))
+        self.visits.assert_called_once_with()
+        self.opened.assert_called_once()
+
+    def test_resume_rejects_invalid_and_wrong_profile_without_rescanning(self):
+        self.scan.name = "someone_else"
+        self.history(self.scan)
+        self.history(self.scan, "UNKNOWN").write_text("{", encoding="utf-8")
+        self.worker.submit(Job("sample", self.root, resume=True))
+        self.worker.start()
+        self.assertEqual(self.wait_for("done"), (1, "NO_HISTORY"))
+        self.visits.assert_called_once_with()
+        self.opened.assert_not_called()
+
+    def test_resume_completed_profile_never_opens_media(self):
+        self.history(self.scan)
+        with patch("instagram_downloader.storage.already_saved", return_value=True):
+            self.worker.submit(Job("sample", self.root, resume=True))
+            self.worker.start()
+            self.assertEqual(self.wait_for("queue"), (0, []))
+            self.assertEqual(self.wait_for("done"), (0, None))
+            self.opened.assert_not_called()
 
     def test_two_jobs_one_login_and_selected_folder(self):
         self.http.return_value = media_response(PNG)
