@@ -1,5 +1,5 @@
 """Read-only checks via visible page signals. No cookies or form values are read."""
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from time import monotonic
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -119,8 +119,14 @@ def reels_diagnostic(url: str, name: str, flags: dict) -> None:
           f"Busy={int(bool(flags.get('busy')))}", flush=True)
 
 
+def _noop(*args, **kwargs):
+    pass
+
+
 class Session:
-    def __init__(self, page: Page):
+    def __init__(self, page: Page, *, notify=_noop, checkpoint=_noop):
+        self.notify = notify
+        self.checkpoint = checkpoint
         self.page = page
         self.stop = None
         self.checking_profile = False
@@ -167,6 +173,7 @@ class Session:
         deadline = monotonic() + (PROFILE_WAIT if name else LOGIN_WAIT)
         flags = {}
         while monotonic() < deadline:
+            self.checkpoint(pause=False)
             if self.stop:
                 return self.stop
             if self.page.is_closed():
@@ -258,18 +265,24 @@ def check(session: Session, names: list[str], *, scan=False, max_scrolls=None,
     return 0 if visible == checked else 1
 
 
-def run(names: list[str], *, scan=False, max_scrolls=None,
-          resume: Scan | None = None, download: "DownloadOptions | None" = None) -> int:
+@contextmanager
+def browser_session(*, notify=_noop, checkpoint=_noop):
+    """The thread opening the session owns all Playwright calls and cleanup."""
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=False)
         try:
             context = browser.new_context(accept_downloads=False)
             try:
-                return check(Session(context.new_page()), names, scan=scan, max_scrolls=max_scrolls,
-                             resume=resume, download=download)
+                yield Session(context.new_page(), notify=notify, checkpoint=checkpoint)
             finally:
                 with suppress(Error):
                     context.close()
         finally:
             with suppress(Error):
                 browser.close()
+
+
+def run(names: list[str], *, scan=False, max_scrolls=None,
+          resume: Scan | None = None, download: "DownloadOptions | None" = None) -> int:
+    with browser_session() as session:
+        return check(session, names, scan=scan, max_scrolls=max_scrolls, resume=resume, download=download)

@@ -1,6 +1,6 @@
 # Instagram-Downloader
 
-**Phase 3 · Tải Profile trên Windows**
+**Instagram Downloader · GUI và dòng lệnh trên Windows**
 
 Nhập URL Profile một lần để quét lưới chính và tab Reels, gộp các mã bài trùng rồi tải từng bài trong cùng phiên Chromium. Cũng có thể tải từ báo cáo quét đã hoàn tất. Chỉ sử dụng với nội dung bạn có quyền truy cập, tự động hóa và tải xuống.
 
@@ -9,25 +9,42 @@ Nhập URL Profile một lần để quét lưới chính và tab Reels, gộp c
 Dùng PowerShell trong thư mục chứa các dự án. Cần Git và Python 3.11 trở lên.
 
 ```powershell
-git clone --branch feature/download-engine https://github.com/Lolakien/Instagram-Downloader.git
+git clone --branch feature/gui https://github.com/Lolakien/Instagram-Downloader.git
 Set-Location Instagram-Downloader
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
-& $python -m pip install -e .
+& $python -m pip install -e ".[gui]"
 & $python -m playwright install chromium
 ```
 
-Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch feature/download-engine` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
+Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch feature/gui` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
 
-## Tải toàn bộ từ một URL
+## Mở giao diện
 
-Với PowerShell đang kích hoạt `.venv` trong thư mục dự án, cập nhật từ Phase 2 bằng các lệnh sau. Giữ nguyên thư mục `local` chứa báo cáo của bạn.
+Nếu đã có dự án và đang dùng PowerShell trong `.venv`, chạy các lệnh dưới. Giữ thư mục `local` chứa báo cáo cũ.
 
 ```powershell
 git fetch origin
-git switch feature/download-engine
-python -m pip install -e .
+git switch feature/gui
+python -m pip install -e ".[gui]"
+python -m instagram_downloader.gui
 ```
+
+Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gui` khi đang bật môi trường ảo. Nên chạy từ thư mục dự án để dùng chung `local/scans`, `local/runs` và `downloads` với CLI. Nếu chỉ cần CLI, cài bằng `python -m pip install -e .`.
+
+| Chế độ | Cách dùng |
+| --- | --- |
+| Quét và tải | Dán một URL Profile, chọn thư mục gốc rồi bấm **Bắt đầu**. Mặc định tải tất cả bài đã quét được. |
+| Chỉ quét | Dán một URL Profile rồi bấm **Quét**. Kết quả nằm trong `local/scans`. Chuyển sang **Từ báo cáo** để dùng lại kết quả. |
+| Từ báo cáo | Bấm **Chọn JSON** và chọn báo cáo quét hoàn tất. Mặc định **Thử 3 bài**. Có thể chuyển sang **Tất cả** hoặc **Giới hạn** trước khi bắt đầu. |
+
+- Khi chọn **Từ báo cáo**, xem số **Tìm thấy** và **Đã chọn** trước khi tải. Với **Quét và tải**, giới hạn áp dụng sau khi ứng dụng quét Profile.
+- **Đăng nhập** mở Chromium. **Bắt đầu** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Những lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn đăng xuất, dừng hoặc đóng ứng dụng. Khi gặp yêu cầu xác minh hoặc giới hạn truy cập, hàng đợi dừng.
+- **Tạm dừng** có hiệu lực ở lần cuộn hoặc ranh giới file tiếp theo. Chọn **Tiếp tục** để chạy tiếp. **Dừng** yêu cầu hủy lượt hiện tại và đóng phiên cục bộ. Nếu đang chờ mạng, thao tác này có thể cần thêm thời gian. Các bài đã hoàn tất được giữ nguyên.
+- Tên thư mục được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Để chạy lại từ báo cáo, giữ đúng thư mục gốc để nhận diện bài đã tải. Các file của bài đang dở sẽ được tải lại.
+- Bảng hiển thị mã bài, loại, trạng thái và số file mới lưu. Lọc **Lỗi** để xem mã lỗi từng bài. **Báo cáo quét** và **Nhật ký tải** mở các file JSON tương ứng. Khi quét, tiến độ theo số bài tìm thấy. Khi tải, phần trăm tính theo số bài đã xử lý, kể cả bài bỏ qua và bài lỗi.
+
+## Tải toàn bộ từ một URL bằng CLI
 
 Để quét và tải trong cùng phiên, chạy
 
@@ -173,4 +190,4 @@ $env:IG_BROWSER_TESTS = "1"
 git diff --check
 ```
 
-Các bài kiểm thử Chromium dùng trang HTML mô phỏng trên tên miền thử nghiệm .test, chặn các yêu cầu mạng bằng Playwright. Nếu chưa cài Chromium, bỏ biến môi trường trên để chỉ chạy các kiểm thử Python. Bộ kiểm thử không cần tài khoản Instagram.
+Các kiểm thử giao diện dùng Qt ở chế độ offscreen khi đã cài gói `gui`. Các bài kiểm thử Chromium dùng trang HTML mô phỏng trên tên miền thử nghiệm .test, chặn các yêu cầu mạng bằng Playwright. Nếu chưa cài Chromium, bỏ biến môi trường trên để chỉ chạy các kiểm thử Python. Bộ kiểm thử không cần tài khoản Instagram.

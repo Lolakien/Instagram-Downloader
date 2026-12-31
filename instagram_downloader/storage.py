@@ -15,8 +15,8 @@ ROOT = Path("downloads")
 IMAGES = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp", "AVIF": "avif"}
 
 
-def folder(profile: str, item: Item) -> Path:
-    return ROOT / f"Profile_{profile}" / ("Reels" if item.reel else "Posts") / f"IG_{item.code}"
+def folder(profile: str, item: Item, root: Path | None = None) -> Path:
+    return (root or ROOT) / f"Profile_{profile}" / ("Reels" if item.reel else "Posts") / f"IG_{item.code}"
 
 
 def _boxes(file, start: int, end: int):
@@ -79,7 +79,7 @@ def validate(path: Path, video: bool) -> str:
         raise MediaError("INVALID_IMAGE") from None
 
 
-def _receive(asset: Asset, target: Path) -> str:
+def _receive(asset: Asset, target: Path, poll: Callable[[], None] | None = None) -> str:
     """One public HTTPS file request. No browser cookies or automatic redirects."""
     if not direct_url(asset.url):
         raise MediaError("INVALID_SOURCE")
@@ -99,6 +99,8 @@ def _receive(asset: Asset, target: Path) -> str:
             length = response.headers.get("content-length")
             with target.open("xb") as file:
                 for block in response.iter_raw(chunk_size=256 * 1024):
+                    if poll:
+                        poll()
                     file.write(block)
                     digest.update(block)
                 if not file.tell() or (length is not None and length != str(file.tell())):
@@ -108,9 +110,9 @@ def _receive(asset: Asset, target: Path) -> str:
         raise MediaError("NETWORK_ERROR") from None
 
 
-def already_saved(profile: str, item: Item) -> bool:
+def already_saved(profile: str, item: Item, root: Path | None = None) -> bool:
     """Do not overwrite unrelated, corrupt or incomplete folders."""
-    path = folder(profile, item)
+    path = folder(profile, item, root)
     if not path.exists():
         return False
     try:
@@ -131,10 +133,11 @@ def already_saved(profile: str, item: Item) -> bool:
     return True
 
 
-def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None]) -> int:
+def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None], *,
+         root: Path | None = None, poll: Callable[[], None] | None = None) -> int:
     if not assets:
         raise MediaError("NO_MEDIA")
-    dest = folder(profile, item)
+    dest = folder(profile, item, root)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         raise MediaError("OUTPUT_CONFLICT")
@@ -144,7 +147,7 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
         for i, asset in enumerate(assets, 1):
             check()
             part = temp / f"{i:02d}.part"
-            digest = _receive(asset, part)
+            digest = _receive(asset, part, poll)
             ext = validate(part, asset.video)
             name = f"{i:02d}.{ext}"
             entries.append({"name": name, "bytes": part.stat().st_size, "sha256": digest})

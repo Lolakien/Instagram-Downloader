@@ -21,6 +21,7 @@ class DownloadOptions:
     report: Scan | None = None
     limit: int | None = None
     sample: bool = False
+    root: Path | None = None
 
 
 def select(scan: Scan, options: DownloadOptions) -> list[Item]:
@@ -35,32 +36,37 @@ def select(scan: Scan, options: DownloadOptions) -> list[Item]:
     return items[:options.limit]
 
 
-def _one(session: Session, name: str, item: Item) -> int:
-    if storage.already_saved(name, item):
+def _one(session: Session, name: str, item: Item, root: Path | None) -> int:
+    if storage.already_saved(name, item, root):
         return 0
     session.page.wait_for_timeout(INTERVAL_MS)
+    session.checkpoint()
     assets = open_item(session, item)
 
     def check():
+        session.checkpoint()
         check_access(session, item)
 
-    return storage.save(name, item, assets, check)
+    return storage.save(name, item, assets, check, root=root, poll=lambda: session.checkpoint(pause=False))
 
 
 def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     items = select(scan, options)
     print(f"Profile=@{scan.name} Discovered={len(scan.sources)} Selected={len(items)}", flush=True)
+    session.notify("queue", len(scan.sources), items)
     results = []
     saved = skipped = errors = files = 0
     stopped = None
     try:
         for index, item in enumerate(items, 1):
+            session.checkpoint()
             if session.stop or session.page.is_closed():
                 stopped = session.stop or "BROWSER_CLOSED"
                 break
             count = 0
             try:
-                count = _one(session, scan.name, item)
+                session.notify("active", index - 1)
+                count = _one(session, scan.name, item, options.root)
                 status = "SAVED" if count else "SKIPPED"
                 saved += bool(count)
                 skipped += not count
@@ -76,6 +82,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 errors += 1
                 if status in HALT:
                     stopped = status
+            session.notify("result", index - 1, status, count)
             results.append({"code": item.code, "result": status, "files": count})
             kind = "Reel" if item.reel else "Post"
             print(f"[{index}/{len(items)}] {kind} {status} Files={count}", flush=True)
@@ -85,6 +92,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
         stopped = "CANCELLED"
 
     if stopped:
+        session.notify("halt", stopped)
         print(f"Stopped={stopped} Remaining={len(items) - len(results)}")
     print(f"Selected={len(items)} Saved={saved} Skipped={skipped} Errors={errors} Files={files}", flush=True)
     try:
@@ -94,6 +102,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
             json.dump({"profile": scan.name, "discovered": len(scan.sources), "selected": len(items),
                        "saved": saved, "skipped": skipped, "errors": errors, "files": files,
                        "stopped": stopped, "results": results}, file, indent=2)
+        session.notify("run_report", Path(file.name))
         print(f"DownloadReport={RUNS / Path(file.name).name}")
     except OSError:
         print("SAVE_ERROR. Không ghi được nhật ký trong local/runs.")
@@ -112,11 +121,13 @@ def download_profiles(session: Session, names: list[str], options: DownloadOptio
         scan = options.report
         if scan is None:
             status = session.visit(name)
+            session.notify("access", status)
             print(f"Profile=@{name} Access={status}", flush=True)
             if status == "GRID_VISIBLE":
                 scan = Scan(name)
                 status = scan_and_report(session, scan)
             if status != "COMPLETED":
+                session.notify("halt", status)
                 print(f"Download=NOT_STARTED Scan={status}")
                 if status in STOP:
                     return 2

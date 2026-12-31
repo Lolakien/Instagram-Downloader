@@ -117,6 +117,7 @@ def open_item(session: access.Session, item: Item) -> list[Asset]:
         inline_read = False
         last_error = "AUTH_UNKNOWN"
         while monotonic() < deadline:
+            session.checkpoint(pause=False)
             flags = _check_page(session, item)
             if flags.get("auth"):
                 if not inline_read:

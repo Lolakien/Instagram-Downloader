@@ -107,6 +107,7 @@ def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> st
     stable = stalled = loading = 0
     seen = set()
     while True:
+        session.checkpoint()
         advance = limit is None or scan.scrolls < limit
         status, frame = session.sample(scan.name, tab == "Reels", advance)
         if status == "LOADING":
@@ -128,6 +129,7 @@ def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> st
         seen.update(code for _, code in links)
         position = (frame["top"], frame["bottom"], len(seen))
         if previous is None or len(seen) != before or previous[0] != position[0]:
+            session.notify("scanning", tab, scan.scrolls, len(scan.sources))
             print(f"Tab={tab} Scroll={scan.scrolls} Discovered={len(scan.sources)}", flush=True)
         stalled = stalled + 1 if position == previous else 0
         if frame["bottom"] and not frame["busy"] and position == previous:
@@ -157,6 +159,8 @@ def discover(session: "Session", scan: Scan, limit: int | None) -> str:
 
 def discover_reels(session: "Session", scan: Scan, limit: int | None) -> str:
     print(f"Tab=Reels Status=OPENING Discovered={len(scan.sources)}", flush=True)
+    session.checkpoint()
+    session.notify("scanning", "Reels", scan.scrolls, len(scan.sources))
     scan.reels_tab = "OPENED"
     status = session.visit(scan.name, reels=True)
     print(f"Tab=Reels Access={status}", flush=True)
@@ -194,6 +198,7 @@ def scan_and_report(session: "Session", scan: Scan, limit: int | None = None, *,
             json.dump(data, file, ensure_ascii=False, indent=2)
             file.write("\n")
         print(f"Report={OUTPUT / Path(file.name).name}")
+        session.notify("scan_report", status, Path(file.name), data)
     except OSError:
         print("SAVE_ERROR. Kiểm tra quyền ghi và dung lượng trong local/scans.")
         if status != "CANCELLED":
