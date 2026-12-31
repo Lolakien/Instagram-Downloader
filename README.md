@@ -26,6 +26,7 @@ Nếu đã có dự án và đang dùng PowerShell trong `.venv`, chạy các l�
 ```powershell
 git fetch origin
 git switch feature/gui
+git pull --ff-only origin feature/gui
 python -m pip install -e ".[gui]"
 python -m instagram_downloader.gui
 ```
@@ -38,11 +39,12 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 | Chỉ quét | Dán một URL Profile rồi bấm **Quét**. Kết quả nằm trong `local/scans`. Chuyển sang **Từ báo cáo** để dùng lại kết quả. |
 | Từ báo cáo | Bấm **Chọn JSON** và chọn báo cáo quét hoàn tất. Mặc định **Thử 3 bài**. Có thể chuyển sang **Tất cả** hoặc **Giới hạn** trước khi bắt đầu. |
 
-- Khi chọn **Từ báo cáo**, xem số **Tìm thấy** và **Đã chọn** trước khi tải. Với **Quét và tải**, giới hạn áp dụng sau khi ứng dụng quét Profile.
+- Bốn ô thống kê hiển thị **Tìm thấy**, **Đã lưu**, **Bỏ qua** và **Lỗi**. Dưới thanh tiến độ, xem số bài đã xử lý trên tổng số bài đã chọn, số file mới lưu và thời gian đã chạy. Với **Quét và tải**, giới hạn áp dụng sau khi ứng dụng quét Profile.
 - **Đăng nhập** mở Chromium. **Bắt đầu** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Những lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn đăng xuất, dừng hoặc đóng ứng dụng. Khi gặp yêu cầu xác minh hoặc giới hạn truy cập, hàng đợi dừng.
 - **Tạm dừng** có hiệu lực ở lần cuộn hoặc ranh giới file tiếp theo. Chọn **Tiếp tục** để chạy tiếp. **Dừng** yêu cầu hủy lượt hiện tại và đóng phiên cục bộ. Nếu đang chờ mạng, thao tác này có thể cần thêm thời gian. Các bài đã hoàn tất được giữ nguyên.
 - Tên thư mục được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Để chạy lại từ báo cáo, giữ đúng thư mục gốc để nhận diện bài đã tải. Các file của bài đang dở sẽ được tải lại.
-- Bảng hiển thị mã bài, loại, trạng thái và số file mới lưu. Lọc **Lỗi** để xem mã lỗi từng bài. **Báo cáo quét** và **Nhật ký tải** mở các file JSON tương ứng. Khi quét, tiến độ theo số bài tìm thấy. Khi tải, phần trăm tính theo số bài đã xử lý, kể cả bài bỏ qua và bài lỗi.
+- Dùng các tab phía trên danh sách để lọc bài theo trạng thái. Chọn **Lỗi** để xem mã lỗi. Bấm **…** trên từng dòng để sao chép mã bài, liên kết hoặc mở thư mục của bài đã lưu hay bỏ qua. Các biểu tượng Post và Reel thể hiện loại bài. Ứng dụng không gửi thêm yêu cầu lấy ảnh xem trước.
+- **Mở thư mục** nằm bên dưới danh sách. **Báo cáo quét** và **Nhật ký tải** ở chân cửa sổ mở các file JSON tương ứng. Khi quét, tiến độ theo số bài tìm thấy. Khi tải, phần trăm tính theo số bài đã xử lý, kể cả bài bỏ qua và bài lỗi.
 
 ## Tải toàn bộ từ một URL bằng CLI
 

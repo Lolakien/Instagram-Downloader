@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "instagram-downloader"
-version = "0.4.0"
+version = "0.4.1"
 description = "Instagram profile discovery and sequential media downloads for Windows"
 requires-python = ">=3.11"
 dependencies = ["playwright>=1.50,<2", "httpx>=0.28,<1", "Pillow>=11.3"]
