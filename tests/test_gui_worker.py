@@ -1,5 +1,4 @@
 """Exercise the real session worker without a network or a desktop."""
-import json
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,7 +11,7 @@ from unittest.mock import Mock, call, patch
 from instagram_downloader.access import Session
 from instagram_downloader.discovery import Scan
 from instagram_downloader.gui_worker import Job, Worker
-from instagram_downloader.media import Asset
+from instagram_downloader.media import Asset, Item
 from instagram_downloader.profiles import ORIGIN
 from tests.media_samples import PNG, media_response
 
@@ -71,48 +70,24 @@ class WorkerTest(unittest.TestCase):
                 self.fail(f"Unexpected exit {args}")
         self.fail(f"Did not receive {expected}")
 
-    def history(self, scan, status="COMPLETED"):
-        path = self.root / "scans" / f"scan_sample_{status}.json"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps(scan.report(status)), encoding="utf-8")
-        return path
-
-    def test_resume_after_restart_skips_saved_before_limit(self):
-        self.http.return_value = media_response(PNG)
-        self.assertEqual(self.worker.execute(Session(self.page), self.job), 0)
-        self.scan.collect([("reel", "reel2"), ("reel", "reel3")], "Reels")
-        history = self.history(self.scan)
-        self.history(self.scan, "CANCELLED")
-        self.opened.reset_mock()
-        self.http.return_value = media_response(PNG)
-        self.worker.submit(Job("sample", self.job.root, limit=1, resume=True))
+    def test_retry_only_requested_failure_no_scan_or_limit(self):
+        original = Job("sample", self.root, limit=1)
+        retry = original.retry([Item("r1", True), Item("p2", False)])
+        self.http.side_effect = [media_response(PNG), media_response(PNG)]
+        self.worker.submit(retry)
         self.worker.start()
-        self.assertEqual(self.wait_for("restored"), (history, 1))
-        discovered, items = self.wait_for("queue")
-        self.assertEqual([i.code for i in items], ["reel2"])
-        self.assertEqual(self.wait_for("result"), (0, "SAVED", 1))
+        self.assertEqual(self.wait_for("queue"), (2, [Item("r1", True), Item("p2", False)]))
         self.assertEqual(self.wait_for("done"), (0, None))
         self.visits.assert_called_once_with()
-        self.opened.assert_called_once()
+        self.assertEqual(self.opened.call_count, 2)
 
-    def test_resume_rejects_invalid_and_wrong_profile_without_rescanning(self):
-        self.scan.name = "someone_else"
-        self.history(self.scan)
-        self.history(self.scan, "UNKNOWN").write_text("{", encoding="utf-8")
-        self.worker.submit(Job("sample", self.root, resume=True))
-        self.worker.start()
-        self.assertEqual(self.wait_for("done"), (1, "NO_HISTORY"))
-        self.visits.assert_called_once_with()
-        self.opened.assert_not_called()
+    def test_retry_rejects_empty_list(self):
+        with self.assertRaises(ValueError):
+            self.job.retry([])
 
-    def test_resume_completed_profile_never_opens_media(self):
-        self.history(self.scan)
-        with patch("instagram_downloader.storage.already_saved", return_value=True):
-            self.worker.submit(Job("sample", self.root, resume=True))
-            self.worker.start()
-            self.assertEqual(self.wait_for("queue"), (0, []))
-            self.assertEqual(self.wait_for("done"), (0, None))
-            self.opened.assert_not_called()
+    def test_scan_only_has_no_retry(self):
+        with self.assertRaises(ValueError):
+            Job("sample", self.root, scan_only=True).retry([Item("abc", False)])
 
     def test_two_jobs_one_login_and_selected_folder(self):
         self.http.return_value = media_response(PNG)

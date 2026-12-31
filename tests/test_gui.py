@@ -179,28 +179,59 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(w.scan_button.isEnabled())
         self.assertTrue(w.url.isVisible())
 
-    def test_resume_uses_profile_and_pending_limit(self):
+    def test_resume_retries_only_current_failures(self):
         w = self.window
-        w.url.setText("https://www.instagram.com/sample/")
-        w.scope.setCurrentIndex(LIMIT)
-        w.limit.setValue(2)
+        self.assertFalse(w.modes.button(RESUME).isEnabled())
+        self.queue_profile(sample=False)
+        w.receive("result", (0, "SAVED", 1))
+        w.receive("result", (1, "SKIPPED", 0))
+        w.receive("result", (2, "NETWORK_ERROR", 0))
+        w.receive("result", (1501, "NO_MEDIA", 0))
+        w.receive("active", (3,))
+        w.receive("closed", ("CANCELLED",))
         w.modes.button(RESUME).click()
-        self.assertTrue(w.job.resume)
-        self.assertEqual(w.job.limit, 2)
-        self.assertEqual(w.modes.button(RESUME).text(), "Resume")
-        w.receive("restored", (self.report, 1589))
-        w.receive("queue", (2, select(self.scan, DownloadOptions(limit=2))))
-        w.refresh()
-        self.assertEqual(w.counters[0].text(), "1,591")
-        self.assertEqual(w.counters[3].text(), "1,589")
-        self.assertEqual(w.proxy.rowCount(), 2)
-        w.modes.button(FULL).click()
-        self.assertFalse(w.job.resume)
-        self.assertEqual(w.counters[3].text(), "0")
+        self.assertEqual(w.mode, RESUME)
+        self.assertFalse(w.quantity.isVisible())
+        self.assertEqual([row[0] for row in w.results.rows], ["P2", "R0"])
+        w.worker = Worker()
+        w.online = True
+        w.start.click()
+        job = w.worker.jobs.get_nowait()
+        items = select(job.report, DownloadOptions())
+        self.assertEqual([(i.code, i.reel) for i in items], [("P2", False), ("R0", True)])
+        w.receive("queue", (2, items))
+        w.receive("result", (0, "SAVED", 1))
+        w.receive("result", (1, "NETWORK_ERROR", 0))
+        w.receive("done", (1, None))
+        w.start.click()
+        again = w.worker.jobs.get_nowait()
+        self.assertEqual(list(again.report.sources), ["R0"])
+        w.receive("queue", (1, items[1:]))
+        w.receive("result", (0, "SKIPPED", 0))
+        w.receive("done", (0, None))
+        self.assertFalse(w.start.isEnabled())
+        self.assertFalse(w.modes.button(RESUME).isEnabled())
+
+    def test_resume_cleared_on_new_run_profile_or_folder(self):
+        w = self.window
+        for change in ("folder", "profile", "start"):
+            self.queue_profile()
+            w.receive("result", (0, "NO_MEDIA", 0))
+            w.receive("done", (1, None))
+            self.assertTrue(w.modes.button(RESUME).isEnabled())
+            if change == "folder":
+                w.root.setText(str(self.root / "other"))
+            elif change == "profile":
+                w.url.setText("https://www.instagram.com/other/")
+            else:
+                with patch.object(Worker, "start"):
+                    w.start.click()
+            self.assertFalse(w.failed)
+            self.assertFalse(w.modes.button(RESUME).isEnabled())
 
     def test_only_profile_urls_can_start(self):
         w = self.window
-        for mode in (SCAN, FULL, RESUME):
+        for mode in (SCAN, FULL):
             w.modes.button(mode).click()
             w.url.setText(str(self.report))
             self.assertFalse(w.start.isEnabled())

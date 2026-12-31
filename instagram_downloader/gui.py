@@ -16,7 +16,7 @@ except ModuleNotFoundError:
     raise SystemExit('Install the desktop app with python -m pip install -e ".[gui]"') from None
 
 from .discovery import OUTPUT
-from .gui_view import STYLE, LimitBox, Results, Selector, configure_table, icon
+from .gui_view import LABELS, STYLE, LimitBox, Results, Selector, configure_table, icon
 from .gui_worker import Job, Worker
 from .media import Item
 from .profiles import InputError, username
@@ -39,7 +39,6 @@ HELP = {
     "UNAVAILABLE": "Profile not found.",
     "NETWORK_ERROR": "Check your network connection.",
     "CANCELLED": "Stopped.",
-    "NO_HISTORY": "No completed scan found for this profile. Run Scan & Download first.",
 }
 
 
@@ -108,6 +107,7 @@ class Window(QWidget):
         self.worker = self.job = self.started = None
         self.last_scan = self.last_run = self.active = None
         self.online = self.busy = self.closing = self.pausing = False
+        self.failed: dict[str, Item] = {}
         self.mode = FULL
         self.elapsed = 0
         self.stats = [0] * 5
@@ -342,7 +342,7 @@ class Window(QWidget):
         self.scan_folder.setVisible(mode == SCAN)
         self.root.setVisible(mode != SCAN)
         self.browse.setVisible(mode != SCAN)
-        self.quantity.setVisible(mode != SCAN)
+        self.quantity.setVisible(mode == FULL)
         if mode != RESUME:
             self.scope.setCurrentIndex(ALL)
         self.changed()
@@ -364,13 +364,14 @@ class Window(QWidget):
         root = Path(self.root.text().strip())
         if self.mode != SCAN and not root.is_absolute():
             raise InputError("Choose an absolute path for the save location.")
-        return Job(name, root, resume=self.mode == RESUME, scan_only=self.mode == SCAN,
+        return Job(name, root, scan_only=self.mode == SCAN,
                    sample=self.scope.currentIndex() == SAMPLE,
                    limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None)
 
     def changed(self):
         if self.busy:
             return
+        previous = self.job
         self.limit.setVisible(self.scope.currentIndex() == LIMIT)
         self.reset()
         try:
@@ -382,6 +383,11 @@ class Window(QWidget):
         else:
             self.folder.setText(f"@{self.job.name}" if self.mode == SCAN else f"Profile_{self.job.name}")
             self.folder.setCursorPosition(0)
+        if not self.job or not previous or (previous.name, previous.root) != (self.job.name, self.job.root):
+            self.failed.clear()
+        if self.mode == RESUME and self.failed:
+            self.queue(len(self.failed), list(self.failed.values()))
+            self.status.setText("Retry failed items from this run")
         self.folder.setToolTip(self.folder.text())
         self.root.setToolTip(self.root.text())
         self.controls()
@@ -397,22 +403,23 @@ class Window(QWidget):
         self.status.setText("Ready")
         self.last_scan = self.last_run = None
         self.scan_complete = False
-        self.restored = 0
 
     def controls(self):
         stopping = self.worker and self.worker.stopping.is_set()
         locked = self.busy or bool(stopping) or bool(self.worker and not self.online)
         for widget in [self.url, self.root, self.paste, self.browse, self.quantity, *self.modes.buttons()]:
             widget.setEnabled(not locked)
+        self.modes.button(RESUME).setEnabled(not locked and bool(self.failed))
+        self.modes.button(RESUME).setToolTip("Retry only failed items from this run")
         self.login.setEnabled(not locked)
         self.login.setText("Log out" if self.online else "Log in")
         self.session.setText("Logged in" if self.online else "Logged out")
         self.dot.setStyleSheet("color:#58dfb4" if self.online else "color:#efbc70")
-        self.start.setEnabled(not locked and self.job is not None)
+        self.start.setEnabled(not locked and self.job is not None and (self.mode != RESUME or bool(self.failed)))
         self.start.setVisible(not self.busy)
         self.pause.setVisible(self.busy)
         self.pause.setEnabled(bool(self.busy and self.online and not stopping))
-        self.pause.setText("Resume" if self.pausing else "Pause")
+        self.pause.setText("Continue" if self.pausing else "Pause")
         self.pause.setIcon(icon("play" if self.pausing else "pause"))
         self.stop.setEnabled(bool(self.worker and (self.busy or not self.online) and not stopping))
         self.open_folder.setEnabled(self.job is not None or self.mode == SCAN)
@@ -489,6 +496,13 @@ class Window(QWidget):
     def start_job(self):
         if self.busy or not self.job or (self.worker and self.worker.stopping.is_set()):
             return
+        job = self.job
+        if self.mode == RESUME:
+            if not self.failed:
+                return
+            job = job.retry(list(self.failed.values()))
+        else:
+            self.failed.clear()
         self.reset()
         self.busy = True
         self.started = monotonic()
@@ -497,12 +511,12 @@ class Window(QWidget):
         if self.worker:
             self.status.setText("Preparing…")
             try:
-                self.worker.submit(self.job)
+                self.worker.submit(job)
             except RuntimeError:
                 self.finish("Closing session. Try again once it has closed.")
                 return
         else:
-            self.connect_browser(self.job)
+            self.connect_browser(job)
         self.controls()
         self.refresh()
 
@@ -525,7 +539,7 @@ class Window(QWidget):
             self.controls()
 
     def queue(self, discovered, items):
-        self.stats[:2] = [discovered + self.restored, len(items)]
+        self.stats[:2] = [discovered, len(items)]
         self.results.replace([[i.code, "Reel" if i.reel else "Post", "WAITING", 0] for i in items])
 
     def finish(self, text):
@@ -555,12 +569,8 @@ class Window(QWidget):
             if self.mode == SCAN or status != "COMPLETED":
                 self.results.replace([[i["code"], i["type"], "SCANNED", 0] for i in data["items"]])
             self.controls()
-        elif key == "restoring":
-            self.status.setText("Checking saved items…")
-        elif key == "restored":
-            self.last_scan, self.restored = args
-            self.controls()
         elif key == "queue":
+            self.failed.clear()
             self.queue(*args)
             self.status.setText("Downloading…")
         elif key == "active":
@@ -572,6 +582,11 @@ class Window(QWidget):
                 self.table.scrollTo(self.proxy.mapFromSource(self.results.index(self.active, 0)))
         elif key == "result":
             index, status, files = args
+            code, kind = self.results.rows[index][:2]
+            if status not in LABELS:
+                self.failed[code] = Item(code, kind == "Reel")
+            elif status in ("SAVED", "SKIPPED"):
+                self.failed.pop(code, None)
             self.results.change(index, status, files)
             self.stats[{"SAVED": 2, "SKIPPED": 3}.get(status, 4)] += 1
             self.files += files
@@ -589,8 +604,7 @@ class Window(QWidget):
                 self.finish(HELP.get(reason, reason or "Some downloads failed. Select Failed for details."))
             else:
                 self.scan_complete = self.mode == SCAN
-                self.finish("Scan complete" if self.scan_complete else "All items already saved"
-                            if self.restored and not self.stats[1] else "Completed")
+                self.finish("Scan complete" if self.scan_complete else "Completed")
         elif key == "closed":
             reason = args[0]
             self.online = False
@@ -608,13 +622,13 @@ class Window(QWidget):
 
     def refresh(self):
         for i, counter in self.counters.items():
-            counter.setText(number(self.stats[i] + (self.restored if i == 3 else 0)))
+            counter.setText(number(self.stats[i]))
         found, selected, saved, skipped, errors = self.stats
         n = saved + skipped + errors
         if self.started is not None:
             self.elapsed = int(monotonic() - self.started)
         scanning = self.busy and not selected
-        percent = n * 100 / selected if selected else 100 if self.scan_complete or self.restored else 0
+        percent = n * 100 / selected if selected else 100 if self.scan_complete else 0
         percent_text = f"{percent:.2f}".rstrip("0").rstrip(".")
         self.percent.setText("…" if scanning else f"{percent_text}%")
         self.bar.setRange(0, 0 if scanning else 10000)
@@ -628,8 +642,6 @@ class Window(QWidget):
             self.progress.setText(f"{number(found)} items discovered")
         count = self.proxy.rowCount()
         summary = f"Showing {number(count)} item" + ("" if count == 1 else "s")
-        if self.restored:
-            summary += f"   ·   {number(self.restored)} already saved"
         self.hint.setText(self.notice or summary)
         self.filter.setEnabled(bool(self.results.rows))
         if count:
@@ -641,8 +653,8 @@ class Window(QWidget):
             elif self.busy:
                 title, note = "Preparing your queue", "Keep Chromium open while the app is running."
             elif self.mode == RESUME:
-                title = "Resume downloads"
-                note = "Use the same profile URL and save location. Only missing items will download."
+                title = "Retry failed downloads"
+                note = "Only failed items from the current run can be retried."
             elif self.job:
                 title = f"@{self.job.name}"
                 note = f'Click {self.start.text()} to scan both posts and reels.'
