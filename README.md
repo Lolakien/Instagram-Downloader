@@ -43,8 +43,8 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 - Lần khởi tạo lịch sử cho một Profile tại một nơi lưu, ứng dụng nhập các báo cáo quét hoàn tất hợp lệ của Profile đó từ phiên bản cũ trong `local/scans`. Báo cáo cũ không chứa đường dẫn đích, vì vậy hãy chọn đúng thư mục đã tải trước đây.
 - **Resume** bỏ qua bài đã lưu đủ và kiểm tra cả dung lượng lẫn SHA-256. **Limit** áp dụng cho những bài còn thiếu theo thứ tự phát hiện, gồm bài chờ, tải dở, lỗi từ các lượt trước hoặc bị mất file. Chọn **All** để tải toàn bộ phần còn thiếu. Muốn tìm bài mới hoặc quét nốt phần chưa phát hiện, dùng **Scan & Download**.
 - Ứng dụng tải lại từ đầu bài. Nếu album có file hỏng hoặc thiếu, **Resume** chỉ thay thế sau khi tải đủ và giữ bản cũ trong thư mục `.backup-*`. Nếu thiếu thông tin nhận dạng trong `index.json` hoặc có file ngoài danh sách, ứng dụng báo **OUTPUT_CONFLICT** để bảo vệ dữ liệu.
-- **Log in** mở Chromium. **Start** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Các lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn đăng xuất, dừng hoặc đóng ứng dụng.
-- **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Continue** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại và đóng phiên.
+- **Log in** mở Chromium. **Start** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Các lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn chọn **Log out** hoặc đóng ứng dụng.
+- **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Continue** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại kể cả khi đang Pause và giữ Chromium mở. Nếu đang chờ đăng nhập, **Stop** hủy tác vụ đã xếp hàng. Ứng dụng có thể phải chờ yêu cầu đang xử lý kết thúc. Khi đã dừng, bạn có thể chọn Profile khác hoặc dùng **Resume** trong cùng phiên. Chỉ **Log out** hoặc đóng ứng dụng mới chủ động đóng phiên Chromium cục bộ.
 - **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc mở thư mục của bài. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.
 
 ## Kiểm tra khi không tải được bài nào
@@ -82,7 +82,7 @@ Từ v0.6.0, **Scan & Download** mặc định dùng **Lookups = 0**. Chromium m
 - **Resume** có thể dùng nguồn từ lần quét gần nhất của cùng Profile trong phiên đang mở. Nguồn chỉ lưu trong bộ nhớ tối đa 30 phút. Khi mở lại ứng dụng, lịch sử còn mã bài và thông tin file đã lưu. Với **Lookups = 0**, chọn **Scan & Download** để lấy lại nguồn khi cần. Ứng dụng bỏ qua bài đã lưu đủ. Nếu trang chỉ trả ảnh bìa hoặc thiếu một phần album thì bài vẫn có thể nằm trong **Pending**.
 - **Browser (1)** chỉ có trong **Resume**. Bấm **Open 1** sẽ chủ động mở một bài trong Chromium và trang có thể tạo nhiều yêu cầu dù **Lookups = 0**. Chọn **All** hoặc **Custom** để dùng luồng tải trực tiếp.
 - **Browser** đếm yêu cầu do trang Chromium khởi tạo sau khi đăng nhập. **Reused** đếm bài dùng nguồn có sẵn. **Media** đếm lượt yêu cầu file. Các bộ đếm nằm trong `requests` của nhật ký JSON. Số **Browser** có thể lớn hơn 0 ngay cả khi không mở bài nào.
-- Khi lỗi tải file xảy ra ba lần liên tiếp (`REPEATED_FAILURES`), GUI dừng lượt tải và giữ phiên Chromium. Khi phát hiện giới hạn, yêu cầu xác minh hoặc mất quyền truy cập, ứng dụng dừng phiên và không tự thử lại.
+- Khi lỗi tải file xảy ra ba lần liên tiếp (`REPEATED_FAILURES`), GUI dừng lượt tải và giữ phiên Chromium. Khi phát hiện giới hạn, yêu cầu xác minh hoặc mất quyền truy cập, ứng dụng dừng tác vụ, khóa **Start** và giữ Chromium mở để bạn kiểm tra. Ứng dụng không tự thử lại. Hãy kiểm tra tài khoản và chỉ đăng nhập lại khi được phép.
 
 ## Tải toàn bộ từ một URL bằng CLI
 

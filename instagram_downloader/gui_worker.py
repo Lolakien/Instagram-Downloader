@@ -37,7 +37,10 @@ class Worker(Thread):
         super().__init__(name="instagram-session")
         self.jobs = Queue()
         self.events = Queue()
-        self.stopping = Event()
+        self.stopping = Event()  # Log out or application exit only.
+        self.cancelled = Event()
+        self.blocked = Event()
+        self.in_job = False
         self.paused = Event()
         self.reason = None
 
@@ -47,22 +50,38 @@ class Worker(Thread):
         self.events.put((kind, values))
 
     def submit(self, job: Job):
-        if self.stopping.is_set():
-            raise RuntimeError("Session closing")
+        if self.stopping.is_set() or self.blocked.is_set():
+            raise RuntimeError("Session unavailable")
+        self.cancelled.clear()
         self.paused.clear()
         self.jobs.put(job)
 
     def stop(self):
+        """Cancel the current or queued job without cancelling manual login."""
+        self.cancelled.set()
+        self.paused.clear()
+
+    def shutdown(self):
         self.stopping.set()
         self.paused.clear()
 
     def checkpoint(self, *, pause=True):
-        if pause and self.paused.is_set():
+        if not self.in_job and self.cancelled.is_set():
+            # Start may have queued work before the user finished signing in.
+            try:
+                self.jobs.get_nowait()
+            except Empty:
+                pass
+            else:
+                self.cancelled.clear()
+                self.notify("done", 1, "CANCELLED")
+        if self.in_job and pause and self.paused.is_set():
             self.notify("paused")
             while self.paused.is_set() and not self.stopping.wait(0.1):
                 pass
-            self.notify("resumed")
-        if self.stopping.is_set():
+            if not self.cancelled.is_set() and not self.stopping.is_set():
+                self.notify("resumed")
+        if self.stopping.is_set() or (self.in_job and self.cancelled.is_set()):
             # Share the engine's existing Ctrl+C cleanup and partial reports.
             raise KeyboardInterrupt
 
@@ -124,30 +143,59 @@ class Worker(Thread):
                                   quick=job.quick)
         return download_profiles(session, [job.name], options)
 
+    def _hold(self, session, reason):
+        """Leave Chromium available for inspection, without running more jobs."""
+        self.blocked.set()
+        self.paused.clear()
+        self.notify("blocked", reason)
+        while not self.stopping.is_set():
+            if session.page.is_closed():
+                return "BROWSER_CLOSED"
+            try:
+                session.page.wait_for_timeout(150)
+            except Error:
+                # A navigation can interrupt a wait. Never retry the task.
+                self.stopping.wait(0.15)
+        return "CANCELLED"
+
     def _serve(self, session: Session) -> str:
         self.checkpoint()
         login = session.visit()
         if login != "SIGNED_IN":
-            return login
+            return self._hold(session, login)
         self.notify("online")
         while not self.stopping.is_set():
-            if session.stop or session.page.is_closed():
-                return session.stop or "BROWSER_CLOSED"
-            redirected = state(session.page.url, {}, "profile")
-            if redirected in STOP:
-                return redirected
+            if session.page.is_closed():
+                return "BROWSER_CLOSED"
+            reason = session.stop or state(session.page.url, {}, "profile")
+            if reason in STOP:
+                return self._hold(session, reason)
             try:
                 job = self.jobs.get_nowait()
             except Empty:
-                # Pump Playwright while idle, including user-initiated close.
                 session.page.wait_for_timeout(120)
                 continue
-            code = self.execute(session, job)
-            self.paused.clear()
-            # Repeated item failures end the batch, not the login session.
-            # The next loop still checks browser and access before accepting work.
-            if code == 2 and self.reason != "REPEATED_FAILURES":
-                return self.reason or "SAVE_ERROR"
+            self.in_job = True
+            try:
+                code = self.execute(session, job)
+            except KeyboardInterrupt:
+                if self.stopping.is_set():
+                    return "CANCELLED"
+                code, self.reason = 1, "CANCELLED"
+            except Error:
+                code, self.reason = 1, "BROWSER_ERROR"
+            except Exception:
+                code, self.reason = 1, "WORKER_ERROR"
+            finally:
+                self.in_job = False
+                self.paused.clear()
+                self.cancelled.clear()
+            if self.stopping.is_set():
+                return "CANCELLED"
+            reason = session.stop or self.reason
+            if reason in {"LIMITED", "VERIFY", "DENIED", "SIGNED_OUT", "AUTH_UNKNOWN",
+                          "UNEXPECTED_SITE", "UNEXPECTED_PAGE", "RESTRICTED_MEDIA"}:
+                return self._hold(session, reason)
             self.notify("done", code, self.reason)
         return "CANCELLED"
 
@@ -155,7 +203,12 @@ class Worker(Thread):
         status = "BROWSER_ERROR"
         try:
             with browser_session(notify=self.notify, checkpoint=self.checkpoint) as session:
-                status = self._serve(session)
+                try:
+                    status = self._serve(session)
+                except Error:
+                    status = self._hold(session, "BROWSER_ERROR")
+                except Exception:
+                    status = self._hold(session, "WORKER_ERROR")
         except KeyboardInterrupt:
             status = "CANCELLED"
         except Error:

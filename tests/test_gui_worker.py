@@ -54,7 +54,7 @@ class WorkerTest(unittest.TestCase):
         self.http = self.enterContext(patch("instagram_downloader.storage.httpx.stream"))
 
     def stop(self):
-        self.worker.stop()
+        self.worker.shutdown()
         if self.worker.ident is not None:
             self.worker.join(5)
             self.assertFalse(self.worker.is_alive())
@@ -212,8 +212,8 @@ class WorkerTest(unittest.TestCase):
         self.worker.jobs.put(self.job)
         self.wait_for("paused")
         self.worker.stop()
-        self.assertEqual(self.wait_for("closed"), ("CANCELLED",))
-        self.assertTrue(self.cleanup.is_set())
+        self.assertEqual(self.wait_for("done"), (1, "CANCELLED"))
+        self.assertFalse(self.cleanup.is_set())
 
     def test_repeated_failures_stop_batch_but_resume_uses_same_browser(self):
         scan = Scan("sample", reels_tab="COMPLETED")
@@ -250,11 +250,15 @@ class WorkerTest(unittest.TestCase):
         self.page.context.request.get.assert_not_called()
         self.http.assert_not_called()
 
-    def test_hard_stop_closes_session(self):
+    def test_access_stop_holds_session_until_logout(self):
         self.http.return_value = media_response(b"", 429)
         self.worker.submit(self.job)
         self.worker.start()
-        self.assertEqual(self.wait_for("closed"), ("LIMITED",))
+        self.assertEqual(self.wait_for("blocked"), ("LIMITED",))
+        self.assertFalse(self.cleanup.is_set())
+        with self.assertRaises(RuntimeError):
+            self.worker.submit(self.job)
+        self.stop()
         self.assertTrue(self.cleanup.is_set())
         self.assertFalse(list(self.root.rglob("*.part")))
 
@@ -265,10 +269,57 @@ class WorkerTest(unittest.TestCase):
         self.http.side_effect = stop_now
         self.worker.submit(self.job)
         self.worker.start()
-        self.assertEqual(self.wait_for("closed"), ("CANCELLED",))
-        self.assertTrue(self.cleanup.is_set())
+        self.assertEqual(self.wait_for("done"), (1, "CANCELLED"))
+        self.assertFalse(self.cleanup.is_set())
         self.assertFalse(list(self.job.root.rglob("*.png")))
         self.assertFalse(list(self.job.root.rglob("*.part")))
+        self.http.side_effect = None
+        self.http.return_value = media_response(PNG)
+        self.worker.submit(self.job)
+        self.assertEqual(self.wait_for("done"), (0, None))
+        self.visits.assert_called_once_with()
+
+    def test_stop_before_login_skips_job_and_reuses_session(self):
+        self.worker.submit(self.job)
+        self.worker.stop()
+        self.worker.start()
+        self.assertEqual(self.wait_for("done"), (1, "CANCELLED"))
+        self.wait_for("online")
+        self.http.assert_not_called()
+        self.http.return_value = media_response(PNG)
+        self.worker.submit(self.job)
+        self.assertEqual(self.wait_for("done"), (0, None))
+        self.visits.assert_called_once_with()
+
+    def test_stop_scan_keeps_browser_and_writes_partial_report(self):
+        self.visits.side_effect = ["SIGNED_IN", "GRID_VISIBLE"]
+        self.page.url = ORIGIN + "/sample/"
+        def frame(script, arg):
+            if isinstance(arg, dict):
+                self.worker.stop()
+                return dict(auth=True, media=True, bottom=True, busy=False, top=0,
+                            links=[("p", "found")], reelsTab=False)
+            return []
+        self.page.evaluate.side_effect = frame
+        self.worker.submit(Job("sample", self.root, scan_only=True))
+        self.worker.start()
+        status, path, data = self.wait_for("scan_report")
+        self.assertEqual((status, data["total"]), ("CANCELLED", 1))
+        self.assertTrue(path.exists())
+        self.assertEqual(self.wait_for("done"), (1, "CANCELLED"))
+        self.assertFalse(self.cleanup.is_set())
+        self.assertFalse(self.worker.stopping.is_set())
+        self.http.assert_not_called()
+
+    def test_login_failure_leaves_browser_for_inspection(self):
+        self.visits.return_value = "VERIFY"
+        self.worker.submit(self.job)
+        self.worker.start()
+        self.assertEqual(self.wait_for("blocked"), ("VERIFY",))
+        self.assertFalse(self.cleanup.is_set())
+        self.http.assert_not_called()
+        self.stop()
+        self.assertTrue(self.cleanup.is_set())
 
     def test_scan_only_no_download(self):
         self.visits.side_effect = ["SIGNED_IN", "GRID_VISIBLE"]

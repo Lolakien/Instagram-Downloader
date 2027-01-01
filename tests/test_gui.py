@@ -271,6 +271,22 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(w.job.browser_one)
         self.assertEqual(w.scope.findText("Browser (1)"), -1)
 
+    def test_stop_retains_login_and_logout_shuts_down(self):
+        w = self.window
+        w.url.setText("https://www.instagram.com/sample/")
+        with patch.object(Worker, "start"):
+            w.start.click()
+        thread = w.worker
+        w.receive("online", ())
+        w.stop.click()
+        self.assertTrue(thread.cancelled.is_set())
+        self.assertFalse(thread.stopping.is_set())
+        w.receive("done", (1, "CANCELLED"))
+        self.assertTrue(w.start.isEnabled())
+        self.assertTrue(w.online)
+        w.login.click()
+        self.assertTrue(thread.stopping.is_set())
+
     def test_controls_and_graceful_close(self):
         w = self.window
         w.url.setText("https://www.instagram.com/sample/")

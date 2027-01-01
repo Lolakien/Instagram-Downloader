@@ -232,7 +232,7 @@ class Window(QWidget):
         self.lookup_label.setToolTip(tip)
         commands.addWidget(self.lookup_label)
         commands.addWidget(self.lookups)
-        self.stop = button(commands, "Stop", "stop", self.stop_session, "stop")
+        self.stop = button(commands, "Stop", "stop", self.stop_job, "stop")
         self.pause = button(commands, "Pause", "pause", self.toggle_pause, "primary")
         self.start = button(commands, "Start", "play", self.start_job, "primary")
         self.url.returnPressed.connect(self.start.click)
@@ -430,20 +430,23 @@ class Window(QWidget):
 
     def controls(self):
         stopping = self.worker and self.worker.stopping.is_set()
-        locked = self.busy or bool(stopping) or bool(self.worker and not self.online)
+        cancelling = self.worker and self.worker.cancelled.is_set()
+        blocked = self.worker and self.worker.blocked.is_set()
+        locked = self.busy or bool(stopping or blocked) or bool(self.worker and not self.online)
         for widget in [self.url, self.root, self.paste, self.browse, self.quantity, self.lookups, *self.modes.buttons()]:
             widget.setEnabled(not locked)
-        self.login.setEnabled(not locked)
-        self.login.setText("Log out" if self.online else "Log in")
-        self.session.setText("Logged in" if self.online else "Logged out")
+        self.login.setEnabled(not stopping)
+        self.login.setText("Log out" if self.worker else "Log in")
+        self.session.setText("Check access" if blocked else "Logged in" if self.online else
+                             "Signing in…" if self.worker else "Logged out")
         self.dot.setStyleSheet("color:#58dfb4" if self.online else "color:#efbc70")
         self.start.setEnabled(not locked and self.job is not None)
         self.start.setVisible(not self.busy)
         self.pause.setVisible(self.busy)
-        self.pause.setEnabled(bool(self.busy and self.online and not stopping))
+        self.pause.setEnabled(bool(self.busy and self.online and not (stopping or cancelling or blocked)))
         self.pause.setText("Continue" if self.pausing else "Pause")
         self.pause.setIcon(icon("play" if self.pausing else "pause"))
-        self.stop.setEnabled(bool(self.worker and (self.busy or not self.online) and not stopping))
+        self.stop.setEnabled(bool(self.worker and self.busy and not (stopping or cancelling or blocked)))
         self.open_folder.setEnabled(self.job is not None)
         self.scan_button.setEnabled(bool(self.last_scan))
         self.run_button.setEnabled(bool(self.last_run))
@@ -514,7 +517,8 @@ class Window(QWidget):
             self.connect_browser()
 
     def start_job(self):
-        if self.busy or not self.job or (self.worker and self.worker.stopping.is_set()):
+        if self.busy or not self.job or (self.worker and (self.worker.stopping.is_set()
+                                                       or self.worker.blocked.is_set())):
             return
         self.reset()
         self.busy = True
@@ -544,9 +548,15 @@ class Window(QWidget):
             self.status.setText("Resuming…")
         self.controls()
 
+    def stop_job(self):
+        if self.worker and self.busy:
+            self.worker.stop()
+            self.status.setText("Stopping task…")
+            self.controls()
+
     def stop_session(self):
         if self.worker:
-            self.worker.stop()
+            self.worker.shutdown()
             self.status.setText("Closing session…")
             self.controls()
 
@@ -624,6 +634,10 @@ class Window(QWidget):
                 self.scan_complete = self.mode == SCAN
                 self.finish("Scan complete" if self.scan_complete else "All items already saved"
                             if self.restored and not self.stats[1] else "Completed")
+        elif key == "blocked":
+            self.online = False
+            reason = args[0]
+            self.finish(f"{reason} · Check Chromium. Log out before starting another task.")
         elif key == "closed":
             reason = args[0]
             self.online = False
