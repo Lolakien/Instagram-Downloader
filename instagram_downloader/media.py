@@ -66,7 +66,8 @@ def _size(value) -> int:
 def _is_video(node: dict) -> bool:
     return (node.get("is_video") is True or node.get("media_type") == 2
             or str(node.get("__typename", "")).endswith("Video")
-            or bool(node.get("video_versions") or node.get("video_url") or node.get("video_dash_manifest")))
+            or bool(node.get("video_versions") or node.get("video_resources")
+                    or node.get("video_url") or node.get("video_dash_manifest")))
 
 
 def _is_album(node: dict) -> bool:
@@ -89,7 +90,7 @@ def _asset(node: dict, video: bool) -> Asset | None:
         raise MediaError("RESTRICTED_MEDIA")
     versions = node.get("image_versions2")
     if video:
-        sources = [node.get("video_versions")]
+        sources = [node.get("video_versions"), node.get("video_resources")]
         fallback = node.get("video_url")
     else:
         sources = [node.get("display_resources")]

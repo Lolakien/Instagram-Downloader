@@ -24,7 +24,7 @@ SIGNALS = r"""({name, advance}) => {
     const visible = sel => Array.from(document.querySelectorAll(sel)).filter(shown);
     const has = sel => visible(sel).length > 0;
     const warning = visible('[role="alert"],[role="dialog"],h1,h2,[role="heading"],main span')
-        .some(e => /^(try again later|we restrict certain activity|we limit how often|hãy thử lại sau|thử lại sau|chúng tôi hạn chế một số hoạt động)/i.test(e.innerText.trim()));
+        .some(e => /^(try again later|we suspect automated behaviou?r|we restrict certain activity|we limit how often|hãy thử lại sau|thử lại sau|chúng tôi nghi ngờ có hành vi tự động|chúng tôi hạn chế một số hoạt động)/i.test(e.innerText.trim()));
     const auth = visible('a[href]').some(a => a.origin === location.origin &&
         /^\/(direct\/(inbox|t)|accounts\/edit)(\/|$)/.test(a.pathname));
     const password = has('input[type="password"]');
@@ -225,7 +225,10 @@ class Session:
                 reels_diagnostic(self.page.url, name, {})
             return self.stop or state(self.page.url, {}, name) or "UNKNOWN", {}
         if self.grid is not None and flags.get("auth") and not self.stop:
-            self.grid.drain(self.page)
+            warning = self.grid.drain(self.page)
+            if warning:
+                self.stop = self.stop or warning
+                return self.stop, {}
         # Some grids unmount the profile header when it scrolls off screen.
         status = state(url, dict(flags, header=True), name, reels=reels)
         if not status and flags.get("auth") and flags.get("busy"):

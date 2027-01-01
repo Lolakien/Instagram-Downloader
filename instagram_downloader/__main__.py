@@ -18,7 +18,7 @@ def main(argv=None) -> int:
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--sample", action="store_true", help="Thử tối đa 3 mục, ưu tiên có cả Post và Reel")
     selection.add_argument("--limit", type=int, metavar="N", help="Chọn N mã bài đầu tiên của mỗi Profile")
-    parser.add_argument("--max-lookups", type=int, help="Số lần đọc bổ sung trang bài mỗi Profile (mặc định 10)")
+    parser.add_argument("--max-lookups", type=int, help="Số lần đọc bổ sung trang bài mỗi Profile (mặc định 0)")
     args = parser.parse_args(argv)
     if args.max_lookups is not None and (not args.download or args.max_lookups < 0):
         parser.error("--max-lookups cần --download và số nguyên không âm.")
@@ -57,6 +57,9 @@ def main(argv=None) -> int:
         if args.download:
             from .direct import DEFAULT_LOOKUPS
             budget = DEFAULT_LOOKUPS if args.max_lookups is None else args.max_lookups
+            if report is not None and not budget:
+                print("Báo cáo chỉ lưu mã bài. Lookups=0 chỉ kiểm tra file đã lưu, "
+                      "bài còn thiếu sẽ ở trạng thái Pending.")
             return run(names, download=DownloadOptions(report, args.limit, args.sample, lookups=budget))
         if args.resume_reels:
             return run(names, resume=report, max_scrolls=args.max_scrolls)

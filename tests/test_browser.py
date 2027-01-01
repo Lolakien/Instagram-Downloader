@@ -90,6 +90,10 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.session.visit("example"), "LIMITED")
         self.assertEqual(self.session.visit("challenge"), "VERIFY")
 
+    def test_automation_warning_stops_before_profile_download(self):
+        self.body = '<h2>We suspect automated behavior on your account</h2>' + THUMB
+        self.assertEqual(self.session.visit("example"), "LIMITED")
+
     def test_http_limit(self):
         self.assertEqual(self.session.visit("blocked"), "LIMITED")
         self.assertEqual(self.session.visit("example"), "LIMITED")
@@ -203,6 +207,27 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual((summary["saved"], summary["files"]), (3, 4))
         self.assertEqual(len(list(base.rglob("*.png"))), 2)
         self.assertEqual(len(list(base.rglob("*.mp4"))), 2)
+
+    def test_late_inline_json_reuses_same_document(self):
+        from instagram_downloader.direct import collect_grid
+
+        self.body = THUMB + '<script type="application/json" id="media">{}</script>'
+        with collect_grid(self.session, "example") as grid:
+            self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
+            item = Item("abc", True)
+            grid.drain(self.session.page)
+            self.assertIsNone(grid.get(item))
+            self.session.page.evaluate("""() => {
+                document.getElementById('media').textContent = JSON.stringify({
+                    code: 'abc', video_resources: [{src: 'https://video.fbcdn.net/late.mp4'}]
+                });
+            }""")
+            grid.drain(self.session.page)
+            self.assertEqual(grid.get(item)[0].url, "https://video.fbcdn.net/late.mp4")
+            with patch.object(grid, "capture") as capture:
+                grid.drain(self.session.page)
+                capture.assert_not_called()
+        self.assertEqual(self.visits, ["/example/"])
 
     def test_manual_one_reel_uses_page_json_without_scanning_or_opening_next(self):
         root = Path(self.enterContext(TemporaryDirectory()))

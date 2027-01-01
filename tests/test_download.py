@@ -33,7 +33,7 @@ class DownloadTest(unittest.TestCase):
         self.scan = Scan("example", reels_tab="COMPLETED")
         self.scan.collect([("p", "a"), ("p", "b"), ("p", "c"), ("reel", "d")], "Posts")
         self.scan.collect([("reel", "d"), ("reel", "e")], "Reels")
-        self.options = DownloadOptions(self.scan)
+        self.options = DownloadOptions(self.scan, lookups=1)
         self.report = self.base / "original.json"
         self.report.write_text(json.dumps(self.scan.report("COMPLETED")), encoding="utf-8")
 
@@ -51,6 +51,15 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual([i.code for i in select(options.report, options)], ["p0", "r0", "p1"])
         self.assertEqual(self.report.read_bytes(), original)
         self.assertEqual(len(select(scan, DownloadOptions())), 1591)
+
+    def test_cli_defaults_to_scan_data_only(self):
+        with patch("instagram_downloader.access.run", return_value=0) as run:
+            for args, budget in [([], 0), (["--max-lookups", "1"], 1)]:
+                main(["--download", ORIGIN + "/example/", *args])
+                self.assertEqual(run.call_args.kwargs["download"].lookups, budget)
+            main(["--download", "--from-report", str(self.report)])
+            self.assertEqual(run.call_args.kwargs["download"].lookups, 0)
+            self.assertIn("Lookups=0", self.out.getvalue())
 
     def test_invalid_inputs_never_open_browser(self):
         with patch("instagram_downloader.access.run") as run, redirect_stderr(StringIO()):
@@ -115,11 +124,11 @@ class DownloadTest(unittest.TestCase):
         self.assertFalse(list(storage.ROOT.rglob("index.json")))
 
     def test_report_no_rescan_counts_and_retry(self):
-        options = DownloadOptions(load_for_download(self.report), sample=True)
+        options = DownloadOptions(load_for_download(self.report), sample=True, lookups=3)
         self.http.side_effect = [media_response(PNG), media_response(MP4), media_response(MP4),
                                  media_response(PNG)]
         with patch("instagram_downloader.download.open_item", side_effect=[
-                [PHOTO, MOVIE], [MOVIE], MediaError("NO_MEDIA"), [PHOTO]]) as opened, \
+                [PHOTO, MOVIE], [MOVIE], MediaError("INVALID_IMAGE"), [PHOTO]]) as opened, \
                 patch("instagram_downloader.download.check_access"):
             self.assertEqual(check(self.session, ["example"], download=options), 1)
             self.assertIn("Selected=3 Saved=2 Skipped=0 Errors=1 Files=3", self.out.getvalue())

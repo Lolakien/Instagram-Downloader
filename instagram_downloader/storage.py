@@ -107,7 +107,7 @@ def _receive(asset: Asset, target: Path, poll: Callable[[], None] | None = None)
                     raise MediaError("PARTIAL_MEDIA")
         return digest.hexdigest()
     except (httpx.HTTPError, httpx.InvalidURL):
-        raise MediaError("NETWORK_ERROR") from None
+        raise MediaError("MEDIA_NETWORK_ERROR") from None
 
 
 def already_saved(profile: str, item: Item, root: Path | None = None) -> bool:

@@ -25,7 +25,8 @@ from .storage import folder
 FULL, SCAN, RESUME = range(3)
 ALL, SAMPLE, LIMIT, BROWSER_ONE = range(4)
 HELP = {
-    "LOOKUP_LIMIT": "Lookup limit reached. Unresolved items remain pending.",
+    "PENDING_SOURCES": "Some items lack a complete source. See Pending and the download log.",
+    "LOOKUPS_PAUSED": "3 lookups found no source. Further lookups stopped for this run.",
     "REPEATED_FAILURES": "3 consecutive failures. Session kept open. Use Resume to retry.",
     "AUTH_UNKNOWN": "Could not verify login. Check Chromium before continuing.",
     "UNEXPECTED_PAGE": "Unexpected response. Check Chromium before continuing.",
@@ -602,7 +603,7 @@ class Window(QWidget):
         elif key == "requests":
             stats, deferred = args
             self.request_summary = (f"Browser {stats['browser']}  ·  Lookups {stats['lookups']}"
-                                    f"  ·  Media {stats['media']}")
+                                    f"  ·  Reused {stats['reused']}  ·  Media {stats['media']}")
             if deferred:
                 self.request_summary += f"  ·  Pending {deferred}"
         elif key == "run_report":
@@ -676,7 +677,9 @@ class Window(QWidget):
                         if self.lookups.value() == 0 else "Use the same profile URL and save location.")
             elif self.job:
                 title = f"@{self.job.name}"
-                note = f'Click {self.start.text()} to scan both posts and reels.'
+                note = ("Scan posts and reels. Download only sources found during this scan."
+                        if self.mode == FULL and self.lookups.value() == 0
+                        else f'Click {self.start.text()} to scan both posts and reels.')
             else:
                 title, note = "No items yet", "Paste an Instagram profile URL to scan posts and reels."
             self.empty_title.setText(title)

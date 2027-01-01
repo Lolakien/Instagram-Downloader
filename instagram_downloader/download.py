@@ -14,6 +14,7 @@ from .direct import DEFAULT_LOOKUPS, Grid, check_access, collect_grid, open_item
 
 RUNS = Path("local/runs")
 HALT = STOP | {"AUTH_UNKNOWN", "UNEXPECTED_PAGE", "RESTRICTED_MEDIA"}
+MISSING_SOURCE = {"DEFERRED", "NO_MEDIA", "NO_VIDEO_SOURCE", "INCOMPLETE_CAROUSEL"}
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,8 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     print(f"Profile=@{scan.name} Discovered={len(scan.sources)} Selected={len(items)}", flush=True)
     session.notify("queue", len(scan.sources), items)
     results = []
-    saved = skipped = errors = files = deferred = misses = 0
+    saved = skipped = errors = files = deferred = misses = lookup_misses = 0
+    lookups_paused = False
     stopped = None
     try:
         for index, item in enumerate(items, 1):
@@ -83,6 +85,8 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 stopped = session.stop or "BROWSER_CLOSED"
                 break
             count = 0
+            reason = None
+            prior_lookups = session.requests["lookups"]
             try:
                 session.notify("active", index - 1)
                 count = _one(session, scan.name, item, options.root, repair=options.repair,
@@ -101,7 +105,9 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 else:
                     status = "BROWSER_CLOSED" if session.page.is_closed() else "NETWORK_ERROR"
                 status = session.stop or status
-                if status == "DEFERRED":
+                if status in MISSING_SOURCE:
+                    reason = session.grid.missing_reason(item) if status == "DEFERRED" else status
+                    status = "DEFERRED"
                     deferred += 1
                 else:
                     errors += 1
@@ -110,12 +116,24 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                     stopped = status
                 elif misses >= 3:
                     stopped = "REPEATED_FAILURES"
+            # Keep processing known sources, but never keep requesting pages
+            # after three consecutive opt-in lookups returned no usable media.
+            if session.requests["lookups"] > prior_lookups:
+                lookup_misses = lookup_misses + 1 if reason else 0
+                if lookup_misses >= 3:
+                    session.lookup_limit = session.requests["lookups"]
+                    lookups_paused = True
+                    print("Lookups=PAUSED Reason=REPEATED_MISSING_SOURCE", flush=True)
             session.notify("result", index - 1, status, count)
             if status not in ("SKIPPED", "DEFERRED"):
                 session.notify("requests", dict(session.requests), deferred)
-            results.append({"code": item.code, "result": status, "files": count})
+            row = {"code": item.code, "result": status, "files": count}
+            if reason:
+                row["reason"] = reason
+            results.append(row)
             kind = "Reel" if item.reel else "Post"
-            print(f"[{index}/{len(items)}] {kind} {status} Files={count}", flush=True)
+            detail = f" Reason={reason}" if reason else ""
+            print(f"[{index}/{len(items)}] {kind} {status} Files={count}{detail}", flush=True)
             if stopped:
                 break
     except KeyboardInterrupt:
@@ -134,7 +152,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
             json.dump({"profile": scan.name, "discovered": len(scan.sources), "selected": len(items),
                        "saved": saved, "skipped": skipped, "errors": errors, "files": files,
                        "stopped": stopped, "deferred": deferred, "requests": dict(session.requests),
-                       "results": results}, file, indent=2)
+                       "lookups_paused": lookups_paused, "results": results}, file, indent=2)
         session.notify("run_report", Path(file.name))
         print(f"DownloadReport={RUNS / Path(file.name).name}")
     except OSError:
@@ -146,7 +164,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     if stopped:
         return 2
     if deferred:
-        session.notify("halt", "LOOKUP_LIMIT")
+        session.notify("halt", "LOOKUPS_PAUSED" if lookups_paused else "PENDING_SOURCES")
     return 1 if errors or deferred else 0
 
 

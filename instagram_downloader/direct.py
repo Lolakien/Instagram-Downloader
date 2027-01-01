@@ -12,10 +12,22 @@ from playwright.sync_api import Error
 from . import access
 from .media import Item, MediaError, _children, _is_album, _is_video, direct_url, matching_nodes, resolve
 
-DEFAULT_LOOKUPS = 10
-INLINE_GRID = """() => Array.from(document.querySelectorAll('script[type="application/json"]'))
-    .map(s => s.textContent).filter(s => s.length < 16000000 &&
-        /"shortcode"|"code"/.test(s))"""
+DEFAULT_LOOKUPS = 0
+SOURCE_TTL = 30 * 60
+JSON_TYPES = {"application/json", "application/graphql-response+json",
+              "application/x-ndjson", "application/json-seq"}
+# Keep the map in the document, without modifying the page or sending the
+# same multi-megabyte script to Python on every scroll.
+INLINE_GRID = """seen => {
+    const chunks = [];
+    for (const script of document.querySelectorAll('script[type="application/json"]')) {
+        const raw = script.textContent;
+        if (!raw || raw.length >= 16000000 || seen.get(script) === raw) continue;
+        seen.set(script, raw);
+        if (/"shortcode"|"code"/.test(raw)) chunks.push(raw);
+    }
+    return chunks;
+}"""
 
 
 def payloads(raw):
@@ -26,7 +38,7 @@ def payloads(raw):
     except (ValueError, RecursionError):
         for line in text.splitlines():
             try:
-                yield json.loads(line.removeprefix("for (;;);"))
+                yield json.loads(line.lstrip("\x1e \t").removeprefix("for (;;);"))
             except (ValueError, RecursionError):
                 continue
 
@@ -64,6 +76,8 @@ class Document(HTMLParser):
     def handle_data(self, data):
         if not self.reading and data.strip().lower().startswith(
                 ("try again later", "we restrict certain activity", "we limit how often",
+                 "we suspect automated behavior", "we suspect automated behaviour",
+                 "chúng tôi nghi ngờ có hành vi tự động",
                  "hãy thử lại sau", "thử lại sau", "chúng tôi hạn chế một số hoạt động")):
             raise MediaError("LIMITED")
         if self.reading == "application/json" and self.code in data:
@@ -118,9 +132,9 @@ def complete(node, assets):
             return False
         w = child.get("original_width") or dimensions.get("width")
         h = child.get("original_height") or dimensions.get("height")
-        if not asset.pixels or not (w and h):
+        if not all(type(n) is int and n > 0 for n in (w, h)):
             return False
-        if type(w) is int and type(h) is int and asset.pixels < w * h:
+        if asset.pixels < w * h:
             return False
     return True
 
@@ -131,7 +145,8 @@ class Grid:
         self.assets = {}
         self.restricted = set()
         self.pending = deque(maxlen=64)
-        self.pages = set()
+        self.document = None
+        self.seen = None
         self.expected = {}
         self.videos = set()
 
@@ -163,14 +178,14 @@ class Grid:
                 continue
             old = self.assets.get(code)
             score = (len(assets), int(assets[0].video), sum(a.pixels for a in assets))
-            if not old or score >= old[0]:
+            if not old or monotonic() - old[1] > SOURCE_TTL or score >= old[0]:
                 self.assets[code] = (score, monotonic(), assets)
 
     def get(self, item):
         if item.code in self.restricted:
             raise MediaError("RESTRICTED_MEDIA")
         entry = self.assets.get(item.code)
-        if not entry or monotonic() - entry[1] > 1800:
+        if not entry or monotonic() - entry[1] > SOURCE_TTL:
             return None
         assets = entry[2]
         if len(assets) < self.expected.get(item.code, 1):
@@ -179,27 +194,58 @@ class Grid:
             return None
         return assets
 
+    def missing_reason(self, item):
+        entry = self.assets.get(item.code)
+        if entry and monotonic() - entry[1] > SOURCE_TTL:
+            return "SOURCE_EXPIRED"
+        if item.code in self.expected:
+            return "INCOMPLETE_CAROUSEL"
+        if item.reel or item.code in self.videos:
+            return "NO_VIDEO_SOURCE"
+        return "NO_MEDIA"
+
     def finished(self, request):
         if request.resource_type in ("fetch", "xhr"):
             u = urlsplit(request.url)
-            if u.scheme == "https" and u.netloc in access.HOSTS and u.path.startswith(("/graphql/", "/api/")):
+            if (u.scheme == "https" and (u.netloc in access.HOSTS or u.netloc == "i.instagram.com")
+                    and (u.path == "/graphql" or u.path.startswith(("/graphql/", "/api/")))):
                 self.pending.append(request)
 
+    def release_document(self):
+        if self.seen is not None:
+            try:
+                self.seen.dispose()
+            except Error:
+                pass  # The previous document may already have been discarded.
+            self.seen = None
+
     def drain(self, page):
-        if page.url not in self.pages:
-            self.pages.add(page.url)
-            for raw in page.evaluate(INLINE_GRID) or ():
-                try:
-                    self.capture(json.loads(raw))
-                except (ValueError, RecursionError):
-                    continue
+        if self.document != page.url or self.seen is None:
+            self.release_document()
+            self.document = page.url
+            self.seen = page.evaluate_handle("() => new WeakMap()")
+        for raw in page.evaluate(INLINE_GRID, self.seen) or ():
+            for payload in payloads(raw):
+                self.capture(payload)
         while self.pending:
             request = self.pending.popleft()
             try:
                 response = request.response()
-                if response and response.status == 200 and "application/json" in response.headers.get("content-type", ""):
-                    for payload in payloads(response.text()):
-                        self.capture(payload)
+                if not response or response.status != 200:
+                    continue
+                mime = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+                if mime not in JSON_TYPES:
+                    continue
+                for payload in payloads(response.text()):
+                    if isinstance(payload, dict):
+                        message = payload.get("message")
+                        if message in ("feedback_required", "rate_limit_error"):
+                            return "LIMITED"
+                        if message in ("challenge_required", "checkpoint_required"):
+                            return "VERIFY"
+                        if message == "login_required":
+                            return "SIGNED_OUT"
+                    self.capture(payload)
             except (Error, ValueError, RecursionError):
                 continue
 
@@ -212,6 +258,7 @@ def collect_grid(session, name):
         yield
     finally:
         session.page.remove_listener("requestfinished", grid.finished)
+        grid.release_document()
         grid.pending.clear()
 
 

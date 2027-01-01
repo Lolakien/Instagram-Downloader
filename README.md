@@ -49,15 +49,14 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 
 ## Kiểm soát yêu cầu khi tải
 
-Ứng dụng đọc dữ liệu có cấu trúc mà trang Profile đã trả về cho Posts và Reels. Nếu xác định đủ nguồn media của đúng bài, ứng dụng tải file trực tiếp theo thứ tự, không điều hướng Chromium sang từng bài. Dữ liệu nguồn tạm chỉ tồn tại trong bộ nhớ của phiên hiện tại. Sau 30 phút, ứng dụng bỏ qua nguồn đã cũ.
+Từ v0.6.0, **Scan & Download** mặc định dùng **Lookups = 0**. Chromium mở Profile và tab Reels nếu có. Khi tải, ứng dụng chỉ dùng nguồn media đã nhận trong lúc quét. Ứng dụng không tự mở từng bài trong Chromium hoặc gửi thêm yêu cầu đến trang bài đăng. Việc quét và tải file vẫn tạo lưu lượng mạng và tài khoản vẫn có thể bị giới hạn.
 
-- **Limit** giới hạn số bài được chọn sau khi quét. **Lookups** giới hạn số yêu cầu HTTP bổ sung đến trang bài đăng trong một lượt của một Profile. Mỗi bài cần thêm dữ liệu chỉ được tra cứu một lần, không tự động chuyển hướng hay mở thêm tab. Mặc định là 10. Đây là lựa chọn của ứng dụng, không phải hạn mức do Instagram công bố.
-- Đặt **Lookups = 0** (CLI dùng `--max-lookups 0`) để bỏ qua toàn bộ yêu cầu bổ sung đến trang bài. Khi dùng **Resume** sau khi đóng ứng dụng hoặc tải từ báo cáo JSON, chỉ còn mã bài và thường cần tra cứu lại. Bài chưa giải quyết vì hết lượt vẫn là **Pending** và được ghi là `DEFERRED` trong nhật ký. Kết quả chưa đầy đủ trả về mã 1.
-- Khi gặp `NO_VIDEO_SOURCE`, xem dòng `VideoLookup=` trong nhật ký tra cứu để phân biệt trường hợp không tìm thấy dữ liệu đúng bài, chỉ có DASH hoặc thiếu URL video dùng được. Để thử lại một bài mà không quét lại, chọn **Resume → Limit → Custom**, nhập **1**, đặt **Lookups = 1** và bấm **Start**.
-- Nếu vẫn thiếu nguồn, **Resume → Limit → Browser (1) → Open 1** cho phép mở bài còn thiếu đầu tiên trong Chromium để trang chạy JavaScript. Một lần bấm chỉ xử lý một bài, có thể tạo nhiều yêu cầu trình duyệt ngoài giới hạn **Lookups**. Ứng dụng không tự chuyển sang chế độ này. Chọn lại **Custom** hoặc **All** để trở về cách tải trực tiếp.
-- **Browser** đếm các yêu cầu do trang Chromium khởi tạo kể từ khi bắt đầu công việc, không gồm đăng nhập. **Media** đếm lượt yêu cầu file. Cả hai nằm ngoài giới hạn **Lookups**. Nhật ký JSON lưu các bộ đếm trong `requests`, gồm cả `reused` (số bài dùng dữ liệu đã có). Đây không phải bộ đếm toàn bộ lưu lượng thiết bị.
-- Khi ba bài liên tiếp gặp lỗi tải (`REPEATED_FAILURES`), GUI dừng lượt tải và giữ Chromium mở để bạn có thể chọn **Resume**. Khi gặp giới hạn, yêu cầu xác minh hoặc mất quyền truy cập, ứng dụng vẫn dừng phiên. Không tự thử lại khi bị chặn. Nếu Instagram chỉ cung cấp thông tin sau khi chạy JavaScript trên trang riêng, bài có thể không tải được. Hãy xem **Download log** trước khi quyết định chạy lại.
-- Giảm lượt mở trang không bảo đảm tài khoản không bị giới hạn. Chỉ sử dụng khi có quyền tự động truy cập và tải nội dung.
+- **Limit** chọn số bài sau khi quét. **Lookups** giới hạn số lần tra cứu thêm qua HTTP cho mỗi Profile trong một lượt. Khi bạn đặt số lớn hơn 0, ứng dụng chỉ tra cứu mỗi bài thiếu nguồn tối đa một lần, không tự theo chuyển hướng. Sau 3 lần tra cứu liên tiếp không có nguồn dùng được, ứng dụng ngừng tra cứu cho Profile đó trong lượt này và tiếp tục tải các bài đã có nguồn.
+- **Pending** gồm các bài còn chờ xử lý hoặc thiếu nguồn. Trong **Download log**, bài thiếu nguồn có `result` là `DEFERRED` và `reason` ghi nguyên nhân. Bài đó không tăng **Failed**. CLI trả mã 1 khi vẫn còn bài chưa hoàn tất.
+- **Resume** có thể dùng nguồn từ lần quét gần nhất của cùng Profile trong phiên đang mở. Nguồn chỉ lưu trong bộ nhớ tối đa 30 phút. Khi mở lại ứng dụng, lịch sử còn mã bài và thông tin file đã lưu. Với **Lookups = 0**, chọn **Scan & Download** để lấy lại nguồn khi cần. Ứng dụng bỏ qua bài đã lưu đủ. Nếu trang chỉ trả ảnh bìa hoặc thiếu một phần album thì bài vẫn có thể nằm trong **Pending**.
+- **Browser (1)** chỉ có trong **Resume**. Bấm **Open 1** sẽ chủ động mở một bài trong Chromium và trang có thể tạo nhiều yêu cầu dù **Lookups = 0**. Chọn **All** hoặc **Custom** để dùng luồng tải trực tiếp.
+- **Browser** đếm yêu cầu do trang Chromium khởi tạo sau khi đăng nhập. **Reused** đếm bài dùng nguồn có sẵn. **Media** đếm lượt yêu cầu file. Các bộ đếm nằm trong `requests` của nhật ký JSON. Số **Browser** có thể lớn hơn 0 ngay cả khi không mở bài nào.
+- Khi lỗi tải file xảy ra ba lần liên tiếp (`REPEATED_FAILURES`), GUI dừng lượt tải và giữ phiên Chromium. Khi phát hiện giới hạn, yêu cầu xác minh hoặc mất quyền truy cập, ứng dụng dừng phiên và không tự thử lại.
 
 ## Tải toàn bộ từ một URL bằng CLI
 
@@ -72,17 +71,17 @@ python -m instagram_downloader --download $profileUrl
 
 ## Kiểm thử bằng báo cáo đã lưu (chỉ dùng CLI)
 
-Thay tên file ví dụ bằng đường dẫn `Report=` của lượt quét hoàn tất từ v0.2.1 trở lên. Chọn báo cáo trong `local/scans`, không dùng nhật ký tải trong `local/runs`. Báo cáo được đọc và kiểm tra trước khi đăng nhập. Ứng dụng chỉ mở URL tạo từ mã bài hợp lệ.
+Thay tên file ví dụ bằng đường dẫn `Report=` của lượt quét hoàn tất từ v0.2.1 trở lên. Chọn báo cáo trong `local/scans`, không dùng nhật ký tải trong `local/runs`. Báo cáo được đọc và kiểm tra trước khi đăng nhập. Báo cáo không lưu nguồn media tạm. Mặc định lệnh dưới chỉ kiểm tra file đã lưu và đánh dấu Pending cho các bài còn thiếu.
 
 ```powershell
 $report = ".\local\scans\scan_example_abcdefgh.json"
 python -m instagram_downloader --download --from-report $report --sample
 ```
 
-`--sample` chọn tối đa 3 mã bài, ưu tiên một Post và một Reel nếu có. Loại nội dung được xác định từ dữ liệu có sẵn hoặc từ trang bài khi còn lượt tra cứu. Để chọn N mã đầu theo thứ tự quét, thay `--sample` bằng `--limit N`. Bỏ cả hai tùy chọn để tải toàn bộ danh sách đã quét.
+`--sample` chọn tối đa 3 mã bài, ưu tiên một Post và một Reel nếu có. Loại nội dung được xác định từ dữ liệu có sẵn hoặc từ trang bài khi còn lượt tra cứu. Để chọn N mã đầu theo thứ tự quét, thay `--sample` bằng `--limit N`. Bỏ cả hai tùy chọn để chọn toàn bộ danh sách đã quét. Nếu muốn cho phép một yêu cầu bổ sung tới trang bài đăng, dùng lệnh sau.
 
 ```powershell
-python -m instagram_downloader --download --from-report $report
+python -m instagram_downloader --download --from-report $report --max-lookups 1
 ```
 
 Mỗi lần chạy lệnh cần đăng nhập lại. Khi chạy với URL Profile, `--sample` và `--limit` áp dụng sau khi đã quét xong. Không kết hợp `--from-report` với URL hoặc `--input`.
@@ -98,6 +97,8 @@ Mỗi lần chạy lệnh cần đăng nhập lại. Khi chạy với URL Profil
 
 | Kết quả | Cách xử lý |
 | --- | --- |
+| `SOURCE_EXPIRED` | Nguồn tạm đã quá 30 phút. Bài vẫn ở Pending. |
+| `MEDIA_NETWORK_ERROR` | Lỗi kết nối khi tải file. Ứng dụng không tự tải lại file đó. |
 | `NO_MEDIA`, `NO_VIDEO_SOURCE` | Không tìm thấy nguồn file trực tiếp của đúng bài. Kiểm tra loại bài và log. |
 | `INCOMPLETE_CAROUSEL` | Thiếu dữ liệu của ít nhất một phần trong bài nhiều mục. Chưa ghi nhận bài hoàn tất. |
 | `INVALID_IMAGE`, `INVALID_VIDEO`, `PARTIAL_MEDIA` | Dữ liệu không qua kiểm tra. Ứng dụng bỏ phần tạm. |

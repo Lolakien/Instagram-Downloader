@@ -214,7 +214,7 @@ class DesktopTest(unittest.TestCase):
         w.receive("active", (0,))
         w.receive("result", (0, "SAVED", 5))
         w.receive("result", (1, "SKIPPED", 0))
-        w.receive("result", (2, "NO_MEDIA", 0))
+        w.receive("result", (2, "INVALID_IMAGE", 0))
         w.refresh()
         self.assertEqual(w.stats, [1591, 3, 1, 1, 1])
         self.assertEqual(w.bar.value(), w.bar.maximum())
@@ -224,12 +224,11 @@ class DesktopTest(unittest.TestCase):
         self.assertIn("3 / 3", w.progress.text())
         self.select_tab("ERROR")
         self.assertEqual(w.proxy.rowCount(), 1)
-        self.assertEqual(w.proxy.index(0, 3).data(), "NO_MEDIA")
+        self.assertEqual(w.proxy.index(0, 3).data(), "INVALID_IMAGE")
 
     def test_request_budget_and_deferred_items(self):
         w = self.window
-        self.assertEqual(w.lookups.value(), 10)
-        w.lookups.setValue(0)
+        self.assertEqual(w.lookups.value(), 0)
         self.queue_profile()
         self.assertEqual(w.job.lookups, 0)
         w.receive("result", (0, "DEFERRED", 0))
@@ -239,6 +238,9 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(w.stats[4], 0)
         self.assertIn("Lookups 0", w.hint.text())
         self.assertIn("Pending 1", w.hint.text())
+        self.assertIn("Reused 0", w.hint.text())
+        w.receive("done", (1, "PENDING_SOURCES"))
+        self.assertIn("Pending", w.status.text())
         w.modes.button(SCAN).click()
         self.assertFalse(w.lookups.isVisible())
 
