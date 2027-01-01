@@ -215,6 +215,24 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.wait_for("closed"), ("CANCELLED",))
         self.assertTrue(self.cleanup.is_set())
 
+    def test_repeated_failures_stop_batch_but_resume_uses_same_browser(self):
+        scan = Scan("sample", reels_tab="COMPLETED")
+        scan.collect([("reel", f"R{i}") for i in range(91)], "Reels")
+        self.history(scan)
+        self.opened.side_effect = MediaError("NO_VIDEO_SOURCE")
+        self.worker.submit(Job("sample", self.job.root, resume=True))
+        self.worker.start()
+        self.assertEqual(self.wait_for("done"), (2, "REPEATED_FAILURES"))
+        self.assertFalse(self.cleanup.is_set())
+        self.assertEqual(self.opened.call_count, 3)
+        self.http.assert_not_called()
+        self.worker.submit(Job("sample", self.job.root, resume=True, limit=1))
+        self.assertEqual(self.wait_for("result"), (0, "NO_VIDEO_SOURCE", 0))
+        self.assertEqual(self.wait_for("done"), (1, None))
+        self.assertEqual(self.opened.call_count, 4)
+        self.visits.assert_called_once_with()
+        self.assertFalse(self.cleanup.is_set())
+
     def test_hard_stop_closes_session(self):
         self.http.return_value = media_response(b"", 429)
         self.worker.submit(self.job)

@@ -26,7 +26,7 @@ FULL, SCAN, RESUME = range(3)
 ALL, SAMPLE, LIMIT, BROWSER_ONE = range(4)
 HELP = {
     "LOOKUP_LIMIT": "Lookup limit reached. Unresolved items remain pending.",
-    "REPEATED_FAILURES": "Stopped after 3 consecutive failures. Check the download log.",
+    "REPEATED_FAILURES": "3 consecutive failures. Session kept open. Use Resume to retry.",
     "AUTH_UNKNOWN": "Could not verify login. Check Chromium before continuing.",
     "UNEXPECTED_PAGE": "Unexpected response. Check Chromium before continuing.",
     "SIGNED_OUT": "Session expired. Log in again.",

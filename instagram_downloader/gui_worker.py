@@ -142,7 +142,9 @@ class Worker(Thread):
                 continue
             code = self.execute(session, job)
             self.paused.clear()
-            if code == 2:
+            # Repeated item failures end the batch, not the login session.
+            # The next loop still checks browser and access before accepting work.
+            if code == 2 and self.reason != "REPEATED_FAILURES":
                 return self.reason or "SAVE_ERROR"
             self.notify("done", code, self.reason)
         return "CANCELLED"
