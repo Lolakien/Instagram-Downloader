@@ -4,6 +4,8 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from . import discovery
+from .catalog import ensure_schema, exists
+from .media import MediaError
 from .discovery import Scan
 from .profiles import InputError
 
@@ -53,11 +55,14 @@ class History:
 def profile_history(root, name, checkpoint):
     folder = root / f"Profile_{name}"
     path = folder / "history.sqlite3"
-    if folder.is_symlink() or path.is_symlink():
-        raise OSError("Unsafe history location")
+    try:
+        exists(folder)
+        exists(path)
+    except MediaError as exc:
+        raise OSError("Unsafe history location") from exc
     folder.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS items(code TEXT PRIMARY KEY, reel INTEGER NOT NULL)")
+        ensure_schema(db)
         history = History(db, name)
         if not db.execute("PRAGMA user_version").fetchone()[0]:
             history.import_scans(checkpoint)

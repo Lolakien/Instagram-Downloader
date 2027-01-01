@@ -96,12 +96,14 @@ class DownloadTest(unittest.TestCase):
         item = Item("a", False)
         dest = storage.folder("example", item)
         self.assertEqual(storage.save("example", item, [PHOTO, MOVIE], lambda: None), 2)
-        self.assertEqual((dest / "01.png").read_bytes(), PNG)
-        self.assertEqual((dest / "02.mp4").read_bytes(), MP4)
-        self.assertNotIn("private", (dest / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual((dest / "IG_a_01.png").read_bytes(), PNG)
+        self.assertEqual((dest / "IG_a_02.mp4").read_bytes(), MP4)
+        self.assertEqual(dest.name, "Posts")
+        self.assertFalse((dest / "index.json").exists())
+        self.assertNotIn(b"private", (dest.parent / "history.sqlite3").read_bytes())
         self.assertTrue(storage.already_saved("example", item))
         self.assertFalse(storage.already_saved("other", item))
-        (dest / "02.mp4").write_bytes(b"0" * len(MP4))
+        (dest / "IG_a_02.mp4").write_bytes(b"0" * len(MP4))
         with self.assertRaisesRegex(MediaError, "OUTPUT_CONFLICT"):
             storage.already_saved("example", item)
         with self.assertRaisesRegex(MediaError, "OUTPUT_CONFLICT"):

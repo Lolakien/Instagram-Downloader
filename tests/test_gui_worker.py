@@ -150,8 +150,8 @@ class WorkerTest(unittest.TestCase):
         self.worker.submit(job)
         self.worker.start()
         self.assertEqual(self.wait_for("done"), (0, None))
-        album = self.root / "Profile_sample/Posts/IG_abc"
-        photo = album / "01.png"
+        album = self.root / "Profile_sample/Posts"
+        photo = album / "IG_abc_01.png"
         photo.unlink()
         self.worker.submit(job)
         self.assertEqual(self.wait_for("done"), (0, None))
@@ -161,9 +161,9 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.wait_for("done"), (0, None))
         self.assertEqual(photo.read_bytes(), PNG)
         self.assertTrue(any(p.read_bytes() == b"damaged"
-                            for p in album.parent.glob(".backup-*/IG_abc/01.png")))
+                            for p in album.parent.glob(".backup-*/IG_abc_01.png")))
         photo.write_bytes(b"keep")
-        (album / "notes.txt").write_text("private")
+        (album / "IG_abc_02.png").write_text("private")
         self.worker.submit(job)
         self.assertEqual(self.wait_for("result"), (0, "OUTPUT_CONFLICT", 0))
         self.assertEqual(photo.read_bytes(), b"keep")
@@ -196,7 +196,7 @@ class WorkerTest(unittest.TestCase):
         self.visits.assert_called_once_with()
         self.opened.assert_called_once()
         self.http.assert_called_once()
-        self.assertEqual((self.job.root / "Profile_sample/Posts/IG_abc/01.png").read_bytes(), PNG)
+        self.assertEqual((self.job.root / "Profile_sample/Posts/IG_abc_01.png").read_bytes(), PNG)
 
     def test_pause_resume_and_stop_while_paused(self):
         self.http.return_value = media_response(PNG)

@@ -1,6 +1,5 @@
 """Save a post only when every file has been received and checked."""
 import hashlib
-import json
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
@@ -9,14 +8,21 @@ from typing import Callable
 import httpx
 from PIL import Image
 
+from . import catalog
 from .media import Asset, Item, MediaError, direct_url
 
 ROOT = Path("downloads")
 IMAGES = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp", "AVIF": "avif"}
 
 
+def profile_dir(profile, root=None):
+    if not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", profile):
+        catalog.conflict()
+    return (root or ROOT) / f"Profile_{profile}"
+
+
 def folder(profile: str, item: Item, root: Path | None = None) -> Path:
-    return (root or ROOT) / f"Profile_{profile}" / ("Reels" if item.reel else "Posts") / f"IG_{item.code}"
+    return catalog.category(profile_dir(profile, root), item.reel)
 
 
 def _boxes(file, start: int, end: int):
@@ -110,52 +116,111 @@ def _receive(asset: Asset, target: Path, poll: Callable[[], None] | None = None)
         raise MediaError("MEDIA_NETWORK_ERROR") from None
 
 
+def _current(base, item, db):
+    """Return stored category, files, and optional legacy folder for this code."""
+    flat = catalog.lookup(db, item.code)
+    if flat:
+        stored, entries = flat
+        directory = catalog.category(base, stored.reel)
+        if catalog.exists(directory) and not directory.is_dir():
+            catalog.conflict()
+        return stored, entries, None
+    for reel in (item.reel, not item.reel):
+        directory = catalog.category(base, reel)
+        if not catalog.exists(directory):
+            continue
+        if not directory.is_dir():
+            catalog.conflict()
+        legacy = directory / f"IG_{item.code}"
+        if catalog.exists(legacy):
+            stored = Item(item.code, reel)
+            return stored, catalog.legacy_entries(legacy, stored), legacy
+    return item, [], None
+
+
+def first_file(profile, item, root=None):
+    base = profile_dir(profile, root)
+    with catalog.database(base) as db:
+        stored, entries, legacy = _current(base, item, db)
+    if not entries:
+        catalog.conflict()
+    path = (legacy / entries[0].legacy_name(1) if legacy else
+            catalog.category(base, stored.reel) / entries[0].name)
+    if not catalog.exists(path) or not path.is_file():
+        catalog.conflict()
+    return path
+
+
 def already_saved(profile: str, item: Item, root: Path | None = None) -> bool:
-    """Do not overwrite unrelated, corrupt or incomplete folders."""
-    path = folder(profile, item, root)
-    if not path.exists():
+    base = profile_dir(profile, root)
+    with catalog.database(base) as db:
+        stored, entries, legacy = _current(base, item, db)
+    if not entries:
         return False
-    try:
-        info = json.loads((path / "index.json").read_text(encoding="utf-8"))
-        if info["code"] != item.code or not info["files"]:
-            raise ValueError
-        for i, entry in enumerate(info["files"], 1):
-            if not re.fullmatch(rf"{i:02d}\.(jpg|png|webp|avif|mp4)", entry["name"]):
-                raise ValueError
-            media = path / entry["name"]
-            if media.stat().st_size != entry["bytes"]:
-                raise ValueError
-            with media.open("rb") as file:
-                if hashlib.file_digest(file, "sha256").hexdigest() != entry["sha256"]:
-                    raise ValueError
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        raise MediaError("OUTPUT_CONFLICT") from None
+    catalog.verify_files(legacy or catalog.category(base, stored.reel), entries,
+                         legacy=legacy is not None)
     return True
 
 
-def repairable(path: Path, item: Item) -> bool:
-    """Only replace an app-owned album with an intact manifest and no extra files."""
+def _check_targets(directory, item, owned):
+    """Keep unrelated files, including files from other posts, untouched."""
+    if not catalog.exists(directory):
+        return
+    if not directory.is_dir():
+        catalog.conflict()
+    pattern = re.compile(rf"IG_{re.escape(item.code)}(?:_[0-9]{{2,}})?\.(?:jpg|png|webp|avif|mp4)", re.I)
+    for path in directory.glob(f"IG_{item.code}*"):
+        if pattern.fullmatch(path.name):
+            if path.name not in owned or not catalog.exists(path) or not path.is_file():
+                catalog.conflict()
+
+
+def repairable(profile, item, root=None):
     try:
-        manifest = path / "index.json"
-        if path.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+        base = profile_dir(profile, root)
+        with catalog.database(base) as db:
+            stored, entries, legacy = _current(base, item, db)
+        if not entries:
             return False
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        entries = data["files"]
-        if data["code"] != item.code or not isinstance(entries, list) or not entries:
-            return False
-        allowed = {"index.json"}
-        for i, entry in enumerate(entries, 1):
-            name = entry["name"]
-            if not re.fullmatch(rf"{i:02d}\.(jpg|png|webp|avif|mp4)", name):
-                return False
-            if type(entry["bytes"]) is not int or entry["bytes"] <= 0:
-                return False
-            if not re.fullmatch("[0-9a-f]{64}", entry["sha256"]):
-                return False
-            allowed.add(name)
-        return all(f.name in allowed and not f.is_symlink() and f.is_file() for f in path.iterdir())
-    except (OSError, TypeError, KeyError, ValueError, RecursionError):
+        _check_targets(catalog.category(base, stored.reel), stored,
+                       set() if legacy else {entry.name for entry in entries})
+        return True
+    except (OSError, MediaError):
         return False
+
+
+def _publish(base, previous, entries, temp):
+    stored, old, legacy = previous
+    directory = catalog.category(base, stored.reel)
+    saved = []
+    published = []
+    try:
+        with catalog.database(base, write=True) as db:
+            if _current(base, stored, db) != previous:
+                catalog.conflict()
+            _check_targets(directory, stored, set() if legacy else {e.name for e in old})
+            if old:
+                backup = Path(mkdtemp(prefix=".backup-", dir=base))
+                paths = [legacy] if legacy else [directory / e.name for e in old]
+                for path in paths:
+                    if catalog.exists(path):
+                        dest = backup / path.name
+                        path.rename(dest)
+                        saved.append((dest, path))
+            for entry in entries:
+                dest = directory / entry.name
+                linked = catalog.place(temp / entry.name, dest)
+                published.append(dest)
+                if not linked:
+                    entry.verify(dest)
+            catalog.record(db, stored, entries)
+    except BaseException:
+        for path in reversed(published):
+            path.unlink(missing_ok=True)
+        for backup, original in reversed(saved):
+            if not catalog.exists(original):
+                backup.rename(original)
+        raise
 
 
 def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None], *,
@@ -163,12 +228,16 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
          on_request: Callable[[], None] | None = None) -> int:
     if not assets:
         raise MediaError("NO_MEDIA")
-    dest = folder(profile, item, root)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    replacing = dest.exists()
-    if replacing and not (repair and repairable(dest, item)):
-        raise MediaError("OUTPUT_CONFLICT")
-    with TemporaryDirectory(prefix=".partial-", dir=dest.parent) as staging:
+    base = profile_dir(profile, root)
+    with catalog.database(base) as db:
+        previous = _current(base, item, db)
+    stored, old, legacy = previous
+    if old and (not repair or len(assets) != len(old)):
+        catalog.conflict()
+    directory = catalog.category(base, stored.reel)
+    _check_targets(directory, stored, set() if legacy else {e.name for e in old})
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".partial-", dir=base) as staging:
         temp = Path(staging)
         entries = []
         for i, asset in enumerate(assets, 1):
@@ -178,25 +247,9 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
                 on_request()
             digest = _receive(asset, part, poll)
             ext = validate(part, asset.video)
-            name = f"{i:02d}.{ext}"
-            entries.append({"name": name, "bytes": part.stat().st_size, "sha256": digest})
+            name = catalog.filename(stored, i, ext, len(assets))
+            entries.append(catalog.Entry(name, part.stat().st_size, digest))
             part.rename(temp / name)
         check()
-        (temp / "index.json").write_text(json.dumps({"code": item.code, "files": entries}, indent=2),
-                                         encoding="utf-8")
-        if replacing:
-            if not repairable(dest, item):
-                raise MediaError("OUTPUT_CONFLICT")
-            backup = Path(mkdtemp(prefix=".backup-", dir=dest.parent)) / dest.name
-            dest.rename(backup)
-            try:
-                temp.rename(dest)
-            except OSError:
-                if not dest.exists():
-                    backup.rename(dest)
-                raise
-        else:
-            if dest.exists():
-                raise MediaError("OUTPUT_CONFLICT")
-            temp.rename(dest)
+        _publish(base, previous, entries, temp)
     return len(entries)

@@ -42,10 +42,31 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 - **Resume** dùng lịch sử của cả Posts và Reels trong `Profile_<username>/history.sqlite3`. Mỗi lần quét ghi các mã bài theo thứ tự phát hiện, kể cả khi quét chưa xong. Lịch sử vẫn còn sau khi đóng ứng dụng. **Scan only** ghi lịch sử tại **Save location** và xuất báo cáo JSON trong `local/scans`.
 - Lần khởi tạo lịch sử cho một Profile tại một nơi lưu, ứng dụng nhập các báo cáo quét hoàn tất hợp lệ của Profile đó từ phiên bản cũ trong `local/scans`. Báo cáo cũ không chứa đường dẫn đích, vì vậy hãy chọn đúng thư mục đã tải trước đây.
 - **Resume** bỏ qua bài đã lưu đủ và kiểm tra cả dung lượng lẫn SHA-256. **Limit** áp dụng cho những bài còn thiếu theo thứ tự phát hiện, gồm bài chờ, tải dở, lỗi từ các lượt trước hoặc bị mất file. Chọn **All** để tải toàn bộ phần còn thiếu. Muốn tìm bài mới hoặc quét nốt phần chưa phát hiện, dùng **Scan & Download**.
-- Ứng dụng tải lại từ đầu bài. Nếu album có file hỏng hoặc thiếu, **Resume** chỉ thay thế sau khi tải đủ và giữ bản cũ trong thư mục `.backup-*`. Nếu thiếu thông tin nhận dạng trong `index.json` hoặc có file ngoài danh sách, ứng dụng báo **OUTPUT_CONFLICT** để bảo vệ dữ liệu.
+- Ứng dụng tải lại từ đầu bài. Nếu album có file hỏng hoặc thiếu, **Resume** chỉ thay thế sau khi tải đủ và giữ bản cũ trong thư mục `.backup-*`. Nếu file đích trùng với file chưa xác minh hoặc dữ liệu không khớp với lịch sử trong SQLite hay `index.json` cũ, ứng dụng báo **OUTPUT_CONFLICT** để bảo vệ dữ liệu.
 - **Log in** mở Chromium. **Start** cũng tự mở Chromium nếu cần. Đăng nhập thủ công và để cửa sổ này mở. Các lượt tiếp theo dùng cùng phiên tạm cho tới khi bạn chọn **Log out** hoặc đóng ứng dụng.
 - **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Continue** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại kể cả khi đang Pause và giữ Chromium mở. Nếu đang chờ đăng nhập, **Stop** hủy tác vụ đã xếp hàng. Ứng dụng có thể phải chờ yêu cầu đang xử lý kết thúc. Khi đã dừng, bạn có thể chọn Profile khác hoặc dùng **Resume** trong cùng phiên. Chỉ **Log out** hoặc đóng ứng dụng mới chủ động đóng phiên Chromium cục bộ.
-- **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc mở thư mục của bài. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.
+- **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc chọn **Show in folder** để mở vị trí file đầu tiên của bài trong Windows Explorer. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.
+
+## Chuyển các bài đã tải trước phiên bản 0.7.0
+
+Từ 0.7.0, các lượt tải mới lưu file trực tiếp vào **Posts** và **Reels**. Ứng dụng vẫn nhận diện các thư mục `IG_<code>` cũ có `index.json` hợp lệ và bỏ qua bài đã tải đủ. Cập nhật code không tự di chuyển dữ liệu cũ.
+
+Để chuyển đổi, đóng ứng dụng và mở PowerShell trong thư mục dự án với `.venv` đã kích hoạt. Công cụ chạy ngoại tuyến, không mở Chromium và không tải lại media. Lệnh đầu chỉ kiểm tra các Profile trong `downloads`.
+
+```powershell
+python -m instagram_downloader.migrate
+```
+
+Xem số bài có thể chuyển (`Planned`), số file (`Files`) và số trường hợp cần kiểm tra (`Held`). Khi đường dẫn và số lượng đúng, chạy
+
+```powershell
+python -m instagram_downloader.migrate --apply
+```
+
+- Có thể thêm `--profile example` vào cả hai lệnh để chỉ xử lý `Profile_example`. Nếu đã đổi **Save location**, thêm `--root "D:\Media"` với đường dẫn tới thư mục chứa các thư mục `Profile_*`.
+- Công cụ kiểm tra mã bài, tên file, dung lượng và SHA-256. Sau khi xác minh file đích và đọc lại thông tin trong SQLite, công cụ mới dọn file nguồn, `index.json` và thư mục bài cũ.
+- Bài có file lạ, thiếu dữ liệu, trùng đích chưa xác minh hoặc sai mã kiểm tra sẽ được báo `Held`. Những bài hợp lệ khác vẫn có thể chuyển. Không tự xóa các thư mục bị giữ lại. Nếu gián đoạn, chạy lại lệnh xem trước để kiểm tra rồi tiếp tục với `--apply`.
+- Giữ `history.sqlite3` cùng với **Posts** và **Reels** khi di chuyển hoặc sao lưu Profile. Phiên bản cũ không nhận diện được cấu trúc mới.
 
 ## Kiểm tra khi không tải được bài nào
 
@@ -114,9 +135,9 @@ Mỗi lần chạy lệnh cần đăng nhập lại. Khi chạy với URL Profil
 
 ### File và cách tính kết quả
 
-- File nằm trong `downloads/Profile_<username>/Posts/IG_<code>/` hoặc `downloads/Profile_<username>/Reels/IG_<code>/`. Các file của một bài được đánh số từ `01` theo thứ tự. Ứng dụng giữ nguyên dữ liệu tải về.
+- Mỗi Post được lưu trực tiếp trong `downloads/Profile_<username>/Posts/`. Tên file theo thứ tự gốc, ví dụ `IG_AbCd_01.jpg`, `IG_AbCd_02.mp4`. Post có một file vẫn có đuôi `_01`. Reel đơn được lưu tại `downloads/Profile_<username>/Reels/IG_<code>.mp4`. Nếu một bài có nhiều file trong Reels, từng file cũng được đánh số để giữ thứ tự.
 - Với mỗi ảnh hoặc video, ứng dụng ưu tiên nguồn trực tiếp có độ phân giải lớn nhất trong các lựa chọn có thông tin kích thước. Chương trình kiểm tra ảnh bằng bộ giải mã và kiểm tra cấu trúc MP4 có dữ liệu cùng đường hình. Bước kiểm tra MP4 không giải mã từng khung hình hay xác nhận âm thanh.
-- Chỉ khi lưu đủ các file đã nhận diện, thư mục bài mới xuất hiện với `index.json` ghi tên file, dung lượng và mã kiểm tra SHA-256. Không sửa hoặc xóa file này nếu muốn ứng dụng tự nhận biết bài đã tải.
+- Ứng dụng tải và kiểm tra đủ các file của bài trong vùng tạm trước khi đưa ra thư mục đích. Bảng `media_files` trong `Profile_<username>/history.sqlite3` lưu mã bài, loại thư mục, thứ tự, tổng số file, tên file, dung lượng và SHA-256. Không đổi tên file nếu muốn ứng dụng tự nhận biết bài đã tải.
 - `Selected`, `Saved`, `Skipped` và `Errors` đếm theo mã bài. `Files` đếm file media mới lưu. Một carousel 4 ảnh và 1 video tính là `Saved=1 Files=5`. Khi chạy lại, các bài khớp toàn bộ dữ liệu kiểm tra được bỏ qua. Giới hạn lựa chọn tính cả các bài đã tải.
 - Nhật ký tải riêng từng lượt nằm ở `local/runs/`. Nhấn Ctrl+C để dừng. Các bài đã hoàn tất vẫn được giữ lại. Lần chạy sau bắt đầu lại bài còn dở. Không lưu cookie, dữ liệu đăng nhập hoặc URL tạm của file media trong nhật ký.
 - Bản này xử lý ảnh JPEG, PNG, WebP, AVIF và video MP4 có nguồn trực tiếp. Những bài chỉ có luồng phát phân đoạn hoặc không cung cấp đủ thông tin có thể chưa tải được. Không dùng ảnh bìa thay cho video.
@@ -131,7 +152,7 @@ Mỗi lần chạy lệnh cần đăng nhập lại. Khi chạy với URL Profil
 | `NO_MEDIA`, `NO_VIDEO_SOURCE` | Không tìm thấy nguồn file trực tiếp của đúng bài. Kiểm tra loại bài và log. |
 | `INCOMPLETE_CAROUSEL` | Thiếu dữ liệu của ít nhất một phần trong bài nhiều mục. Chưa ghi nhận bài hoàn tất. |
 | `INVALID_IMAGE`, `INVALID_VIDEO`, `PARTIAL_MEDIA` | Dữ liệu không qua kiểm tra. Ứng dụng bỏ phần tạm. |
-| `OUTPUT_CONFLICT` | Thư mục đích có sẵn và không khớp dữ liệu kiểm tra. Kiểm tra hoặc chuyển thư mục đó sang nơi an toàn trước khi tải lại. |
+| `OUTPUT_CONFLICT` | File có sẵn hoặc thông tin xác minh không khớp. Kiểm tra file, lịch sử và thư mục cũ nếu có trước khi tải lại. |
 | `AUTH_UNKNOWN`, `UNEXPECTED_PAGE`, `RESTRICTED_MEDIA` | Ứng dụng dừng khi chưa xác nhận được phiên, bị chuyển sai bài hoặc gặp nội dung bị hạn chế. |
 
 Nếu có `LIMITED`, `VERIFY`, `SIGNED_OUT` hoặc `DENIED`, ứng dụng dừng hàng đợi. Kiểm tra tài khoản trong Instagram trước khi chạy lại. Khi báo lỗi chỉ cần gửi dòng trạng thái từng bài và thống kê cuối, ẩn username và đường dẫn riêng tư.

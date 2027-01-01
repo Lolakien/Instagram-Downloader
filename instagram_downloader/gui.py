@@ -1,4 +1,5 @@
 """Desktop UI. All Playwright work stays on the dedicated session thread."""
+import subprocess
 import sys
 from pathlib import Path
 from queue import Empty
@@ -18,9 +19,9 @@ except ModuleNotFoundError:
 from .direct import DEFAULT_LOOKUPS
 from .gui_view import STYLE, LimitBox, Results, Selector, configure_table, icon
 from .gui_worker import Job, Worker
-from .media import Item
+from .media import Item, MediaError
 from .profiles import InputError, username
-from .storage import folder
+from .storage import first_file
 
 FULL, SCAN, RESUME = range(3)
 ALL, SAMPLE, LIMIT, MODE_OPTION = range(4)
@@ -469,9 +470,20 @@ class Window(QWidget):
         menu.addAction("Copy ID", lambda: QApplication.clipboard().setText(code))
         menu.addAction("Copy link", lambda: QApplication.clipboard().setText(item.url))
         if self.job and status in ("SAVED", "SKIPPED"):
-            path = folder(self.job.name, item, self.job.root)
-            menu.addAction("Open item folder", lambda: self.open_path(path))
+            job = self.job
+            menu.addAction("Show in folder", lambda: self.show_item(job, item))
         menu.popup(self.table.viewport().mapToGlobal(point))
+
+    def show_item(self, job, item):
+        try:
+            path = first_file(job.name, item, job.root)
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer.exe", "/select,", str(path.absolute())])
+            else:
+                self.open_path(path.parent)
+        except (OSError, MediaError):
+            self.notice = "Cannot locate this item. Check the files and history."
+            self.refresh()
 
     def open_output(self):
         if self.job:

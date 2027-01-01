@@ -47,7 +47,7 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
         if storage.already_saved(name, item, root):
             return 0
     except MediaError:
-        if not repair or not storage.repairable(storage.folder(name, item, root), item):
+        if not repair or not storage.repairable(name, item, root):
             raise
     if not browser_one and session.requests["lookups"] >= session.lookup_limit and not session.grid.get(item):
         raise MediaError("DEFERRED")
