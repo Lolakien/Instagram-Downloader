@@ -244,6 +244,19 @@ class DesktopTest(unittest.TestCase):
         w.modes.button(SCAN).click()
         self.assertFalse(w.lookups.isVisible())
 
+    def test_quick_test_never_turns_into_manual_browser(self):
+        w = self.window
+        w.url.setText("https://www.instagram.com/example/")
+        w.lookups.setValue(5)
+        w.scope.setCurrentIndex(w.scope.findText("Quick test"))
+        self.assertTrue(w.job.quick)
+        self.assertEqual(w.job.lookups, 0)
+        self.assertFalse(w.lookups.isVisible())
+        w.modes.button(RESUME).click()
+        self.assertFalse(w.job.quick)
+        self.assertFalse(w.job.browser_one)
+        self.assertEqual(w.scope.findText("Quick test"), -1)
+
     def test_manual_browser_is_opt_in_only_on_resume(self):
         w = self.window
         w.url.setText("https://www.instagram.com/example/")

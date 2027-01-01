@@ -47,6 +47,32 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 - **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Continue** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại và đóng phiên.
 - **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc mở thư mục của bài. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.
 
+## Kiểm tra khi không tải được bài nào
+
+Nếu `Deferred` bằng `Selected` và `Media` bằng 0, ứng dụng chưa có nguồn dùng được cho các bài đã chọn. `Errors=0` chỉ cho biết chưa ghi nhận lỗi tải file hay lỗi xử lý bài. Không cần chạy lại toàn bộ Profile để kiểm tra.
+
+Trong **Scan & Download**, chọn **Limit → Quick test** rồi **Start**. Ứng dụng chỉ đọc lưới Posts ban đầu, không cuộn, không mở tab Reels và không tra cứu trang bài. Ứng dụng ưu tiên tối đa ba bài có nguồn để tải thử và bỏ qua bài đã lưu. Nếu không có nguồn, ứng dụng lấy tối đa ba mã đầu để báo lý do. Chế độ này vẫn cần truy cập Profile và có thể tải file thật. Khi Instagram hiển thị cảnh báo, hãy dừng và kiểm tra tài khoản.
+
+Lệnh tương đương trong PowerShell là
+
+```powershell
+$profileUrl = Read-Host "Instagram Profile URL"
+python -m instagram_downloader --download --quick-test $profileUrl
+```
+
+**Quick test** chỉ tạo nhật ký tải, không đánh dấu Profile đã quét xong. **Sample 3** và **Custom** vẫn áp dụng sau khi quét hết Profile trong chế độ thông thường.
+
+Đọc dòng `GridSources` trong PowerShell hoặc `grid_sources` trong **Download log**. Các số đếm không chứa URL media hoặc thông tin đăng nhập.
+
+| Chỉ số | Ý nghĩa |
+|---|---|
+| `inline` | Số đoạn JSON trong trang được chuyển sang bộ đọc. |
+| `responses`, `parsed` | Số phản hồi API đã quan sát và số phản hồi đọc được JSON. |
+| `items`, `matched`, `ready` | Số mã xét trước khi chọn mẫu thử nhanh, số mã khớp dữ liệu và số mã có nguồn dùng được tại thời điểm kiểm tra. |
+| `DeferredReasons` | Thống kê nguyên nhân các bài cần chờ trong hàng đợi đã chọn. |
+
+Nếu `matched=0`, ứng dụng chưa ghép được dữ liệu với mã bài. Nếu `matched>0` và `ready=0`, xem `DeferredReasons` để biết nguồn còn thiếu. Thử trên màn hình đầu không xác nhận tình trạng của toàn bộ Profile.
+
 ## Kiểm soát yêu cầu khi tải
 
 Từ v0.6.0, **Scan & Download** mặc định dùng **Lookups = 0**. Chromium mở Profile và tab Reels nếu có. Khi tải, ứng dụng chỉ dùng nguồn media đã nhận trong lúc quét. Ứng dụng không tự mở từng bài trong Chromium hoặc gửi thêm yêu cầu đến trang bài đăng. Việc quét và tải file vẫn tạo lưu lượng mạng và tài khoản vẫn có thể bị giới hạn.
@@ -97,6 +123,9 @@ Mỗi lần chạy lệnh cần đăng nhập lại. Khi chạy với URL Profil
 
 | Kết quả | Cách xử lý |
 | --- | --- |
+| `NO_MATCHING_NODE` | Không có dữ liệu khớp mã bài trong phiên hiện tại. Báo cáo cũ chỉ chứa mã bài. |
+| `IMAGE_PREVIEW_ONLY` | Chưa xác nhận được loại ảnh hoặc kích thước phù hợp. Khi thiếu cả hai kích thước gốc, chỉ chấp nhận ảnh có thông tin loại rõ ràng và ứng viên có ít nhất 777.600 pixel. Kích thước gốc có thể lớn hơn. |
+| `DASH_ONLY` | Có thông tin luồng DASH nhưng chưa có nguồn video trực tiếp dùng được. |
 | `SOURCE_EXPIRED` | Nguồn tạm đã quá 30 phút. Bài vẫn ở Pending. |
 | `MEDIA_NETWORK_ERROR` | Lỗi kết nối khi tải file. Ứng dụng không tự tải lại file đó. |
 | `NO_MEDIA`, `NO_VIDEO_SOURCE` | Không tìm thấy nguồn file trực tiếp của đúng bài. Kiểm tra loại bài và log. |

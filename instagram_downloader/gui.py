@@ -23,8 +23,9 @@ from .profiles import InputError, username
 from .storage import folder
 
 FULL, SCAN, RESUME = range(3)
-ALL, SAMPLE, LIMIT, BROWSER_ONE = range(4)
+ALL, SAMPLE, LIMIT, MODE_OPTION = range(4)
 HELP = {
+    "NO_USABLE_SOURCE": "No usable source for the selection. See grid_sources in the download log.",
     "PENDING_SOURCES": "Some items lack a complete source. See Pending and the download log.",
     "LOOKUPS_PAUSED": "3 lookups found no source. Further lookups stopped for this run.",
     "REPEATED_FAILURES": "3 consecutive failures. Session kept open. Use Resume to retry.",
@@ -356,11 +357,14 @@ class Window(QWidget):
         self.quantity.setVisible(mode != SCAN)
         self.lookup_label.setVisible(mode != SCAN)
         self.lookups.setVisible(mode != SCAN)
+        # The last option is mode-specific. Never carry Quick test into Open 1.
+        if self.scope.currentIndex() == MODE_OPTION or mode != RESUME:
+            self.scope.setCurrentIndex(ALL)
+        self.scope.removeItem(MODE_OPTION)
         if mode == RESUME:
             self.scope.addItem("Browser (1)")
-        else:
-            self.scope.removeItem(BROWSER_ONE)
-            self.scope.setCurrentIndex(ALL)
+        elif mode == FULL:
+            self.scope.addItem("Quick test")
         self.changed()
 
     def paste_url(self):
@@ -380,17 +384,20 @@ class Window(QWidget):
         root = Path(self.root.text().strip())
         if not root.is_absolute():
             raise InputError("Choose an absolute path for the save location.")
+        quick = self.mode == FULL and self.scope.currentIndex() == MODE_OPTION
         return Job(name, root, resume=self.mode == RESUME, scan_only=self.mode == SCAN,
-                   sample=self.scope.currentIndex() == SAMPLE, lookups=self.lookups.value(),
-                   browser_one=self.mode == RESUME and self.scope.currentIndex() == BROWSER_ONE,
+                   sample=self.scope.currentIndex() == SAMPLE, lookups=0 if quick else self.lookups.value(),
+                   quick=quick,
+                   browser_one=self.mode == RESUME and self.scope.currentIndex() == MODE_OPTION,
                    limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None)
 
     def changed(self):
         if self.busy:
             return
-        browser_one = self.mode == RESUME and self.scope.currentIndex() == BROWSER_ONE
-        self.lookups.setVisible(self.mode != SCAN and not browser_one)
-        self.lookup_label.setVisible(self.mode != SCAN and not browser_one)
+        browser_one = self.mode == RESUME and self.scope.currentIndex() == MODE_OPTION
+        quick = self.mode == FULL and self.scope.currentIndex() == MODE_OPTION
+        self.lookups.setVisible(self.mode != SCAN and not browser_one and not quick)
+        self.lookup_label.setVisible(self.mode != SCAN and not browser_one and not quick)
         self.start.setText("Open 1" if browser_one else "Start")
         self.limit.setVisible(self.scope.currentIndex() == LIMIT)
         self.reset()
@@ -668,6 +675,9 @@ class Window(QWidget):
                 title, note = "Preparing your queue", "Keep Chromium open while the app is running."
             elif self.mode == RESUME and self.restored and not selected:
                 title, note = "Nothing pending", "Use Scan & Download to look for new posts and reels."
+            elif self.job and self.job.quick:
+                title = "Test the first profile screen"
+                note = "Up to 3 items. No scrolling, Reels tab or extra post requests."
             elif self.job and self.job.browser_one:
                 title = "Open one item in Chromium"
                 note = "Opens the first pending item only. The page may send multiple requests."

@@ -1,5 +1,6 @@
 """Download one post at a time in the current Chromium session."""
 import json
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -26,6 +27,7 @@ class DownloadOptions:
     repair: bool = False
     lookups: int = DEFAULT_LOOKUPS
     browser_one: bool = False
+    quick: bool = False
 
 
 def select(scan: Scan, options: DownloadOptions) -> list[Item]:
@@ -68,8 +70,39 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
                         poll=lambda: session.checkpoint(pause=False), on_request=count_request)
 
 
+def _initial_grid(session: Session, scan: Scan) -> str:
+    """Observe the initial profile only. Never scroll, visit Reels or mark a scan complete."""
+    for attempt in range(3):
+        session.checkpoint()
+        if attempt:
+            session.page.wait_for_timeout(INTERVAL_MS)
+        status, frame = session.sample(scan.name, False, False)
+        if status == "LOADING":
+            continue
+        if status != "GRID_VISIBLE":
+            return status
+        scan.collect(frame["links"], "Posts")
+    if not scan.sources:
+        return "UNKNOWN"
+    session.notify("scanning", "Posts", 0, len(scan.sources))
+    return "SAMPLED"
+
+
 def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     items = select(scan, options)
+    grid = session.grid
+    sources = grid.summary(items)
+    print(f"GridSources={sources}", flush=True)
+    if options.quick:
+        # Never let the first three unresolved tiles hide a usable source.
+        ready = []
+        for item in items:
+            if item.code in grid.restricted:
+                ready = [item]
+                break
+            if grid.get(item):
+                ready.append(item)
+        items = (ready or items)[:3]
     if options.browser_one:
         items = items[:1]
     print(f"Profile=@{scan.name} Discovered={len(scan.sources)} Selected={len(items)}", flush=True)
@@ -140,6 +173,9 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
         stopped = "CANCELLED"
 
     session.notify("requests", dict(session.requests), deferred)
+    reasons = dict(Counter(row["reason"] for row in results if "reason" in row))
+    if reasons:
+        print(f"DeferredReasons={reasons}", flush=True)
     print(f"Requests={session.requests} Deferred={deferred}", flush=True)
     if stopped:
         session.notify("halt", stopped)
@@ -152,6 +188,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
             json.dump({"profile": scan.name, "discovered": len(scan.sources), "selected": len(items),
                        "saved": saved, "skipped": skipped, "errors": errors, "files": files,
                        "stopped": stopped, "deferred": deferred, "requests": dict(session.requests),
+                       "grid_sources": sources, "deferred_reasons": reasons, "quick": options.quick,
                        "lookups_paused": lookups_paused, "results": results}, file, indent=2)
         session.notify("run_report", Path(file.name))
         print(f"DownloadReport={RUNS / Path(file.name).name}")
@@ -164,11 +201,18 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     if stopped:
         return 2
     if deferred:
-        session.notify("halt", "LOOKUPS_PAUSED" if lookups_paused else "PENDING_SOURCES")
+        if deferred == len(items) and not session.requests["media"]:
+            print("Download=NOT_STARTED Reason=NO_USABLE_SOURCE", flush=True)
+            session.notify("halt", "NO_USABLE_SOURCE")
+        else:
+            session.notify("halt", "LOOKUPS_PAUSED" if lookups_paused else "PENDING_SOURCES")
     return 1 if errors or deferred else 0
 
 
 def download_profiles(session: Session, names: list[str], options: DownloadOptions) -> int:
+    if options.quick and (options.report or options.browser_one or options.lookups
+                          or options.sample or options.limit is not None or len(names) != 1):
+        raise ValueError("Quick test requires a single profile and no extra requests")
     result = 0
     for name in names:
         session.requests = dict(browser=0, lookups=0, media=0, reused=0)
@@ -182,8 +226,8 @@ def download_profiles(session: Session, names: list[str], options: DownloadOptio
                 print(f"Profile=@{name} Access={status}", flush=True)
                 if status == "GRID_VISIBLE":
                     scan = Scan(name)
-                    status = scan_and_report(session, scan)
-            if status != "COMPLETED":
+                    status = _initial_grid(session, scan) if options.quick else scan_and_report(session, scan)
+            if status != ("SAMPLED" if options.quick else "COMPLETED"):
                 session.notify("halt", status)
                 print(f"Download=NOT_STARTED Scan={status}")
                 if status in STOP:

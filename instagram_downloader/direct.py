@@ -1,8 +1,9 @@
 """Reuse structured media already returned to the profile. No credential export."""
 import json
 import re
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager
+from email.parser import BytesParser
 from html.parser import HTMLParser
 from time import monotonic
 from urllib.parse import urljoin, urlsplit
@@ -15,7 +16,8 @@ from .media import Item, MediaError, _children, _is_album, _is_video, direct_url
 DEFAULT_LOOKUPS = 0
 SOURCE_TTL = 30 * 60
 JSON_TYPES = {"application/json", "application/graphql-response+json",
-              "application/x-ndjson", "application/json-seq"}
+              "application/x-ndjson", "application/json-seq", "application/jsonlines",
+              "text/javascript", "application/javascript", "text/plain", "application/x-javascript"}
 # Keep the map in the document, without modifying the page or sending the
 # same multi-megabyte script to Python on every scroll.
 INLINE_GRID = """seen => {
@@ -24,7 +26,7 @@ INLINE_GRID = """seen => {
         const raw = script.textContent;
         if (!raw || raw.length >= 16000000 || seen.get(script) === raw) continue;
         seen.set(script, raw);
-        if (/"shortcode"|"code"/.test(raw)) chunks.push(raw);
+        if (/shortcode|code/.test(raw)) chunks.push(raw);
     }
     return chunks;
 }"""
@@ -32,15 +34,30 @@ INLINE_GRID = """seen => {
 
 def payloads(raw):
     """Instagram may send a prefixed object or a sequence of JSON lines."""
-    text = raw.strip().removeprefix("for (;;);").lstrip()
+    text = raw.strip().lstrip("\ufeff").removeprefix("for (;;);").lstrip()
     try:
         yield json.loads(text)
     except (ValueError, RecursionError):
         for line in text.splitlines():
-            try:
-                yield json.loads(line.lstrip("\x1e \t").removeprefix("for (;;);"))
-            except (ValueError, RecursionError):
-                continue
+            line = line.strip().removeprefix("for (;;);").lstrip()
+            if line.startswith(("{", "[")):
+                try:
+                    yield json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+
+
+def response_payloads(response, content_type):
+    """Parse JSON data only. Never evaluate JavaScript or fetch any part."""
+    mime = content_type.partition(";")[0].strip().lower()
+    if mime == "multipart/mixed":
+        header = f"Content-Type: {content_type}\r\n\r\n".encode("ascii")
+        message = BytesParser().parsebytes(header + response.body())
+        for part in message.walk():
+            if not part.is_multipart() and part.get_content_type() in JSON_TYPES:
+                yield from payloads(part.get_payload(decode=True).decode("utf-8"))
+    elif mime in JSON_TYPES or mime.endswith("+json"):
+        yield from payloads(response.text())
 
 
 class Document(HTMLParser):
@@ -121,7 +138,8 @@ def complete(node, assets):
         children = [node]
     for child, asset in zip(children, assets, strict=True):
         if not asset.video and not (child.get("media_type") == 1 or
-                                    child.get("__typename") == "GraphImage"):
+                                    child.get("__typename") in ("GraphImage", "XDTGraphImage") or
+                                    child.get("is_video") is False):
             return False
         # Direct videos can omit dimensions. Original dimensions sometimes refer
         # to the poster, so only apply the original-image check to photos.
@@ -132,6 +150,12 @@ def complete(node, assets):
             return False
         w = child.get("original_width") or dimensions.get("width")
         h = child.get("original_height") or dimensions.get("height")
+        if w is None and h is None:
+            # Some grids omit original dimensions. Only accept a large, explicitly
+            # sized rendition of a confirmed image, never an unsized display_url.
+            if asset.pixels < 1080 * 720:
+                return False
+            continue
         if not all(type(n) is int and n > 0 for n in (w, h)):
             return False
         if asset.pixels < w * h:
@@ -149,8 +173,19 @@ class Grid:
         self.seen = None
         self.expected = {}
         self.videos = set()
+        self.matched = set()
+        self.previews = set()
+        self.segmented = set()
+        self.stats = Counter(inline=0, responses=0, parsed=0, payloads=0)
+
+    def summary(self, items):
+        codes = {item.code for item in items}
+        ready = sum(bool(self.get(item)) for item in items if item.code not in self.restricted)
+        return {**self.stats, "items": len(codes), "matched": len(self.matched & codes),
+                "ready": ready}
 
     def capture(self, payload):
+        self.stats["payloads"] += 1
         stack = [payload]
         while stack:
             node = stack.pop()
@@ -160,9 +195,17 @@ class Grid:
             if not isinstance(node, dict):
                 continue
             stack.extend(v for v in node.values() if isinstance(v, (list, dict)))
+            # Relay may wrap a structured response in a JSON string.
+            for key in ("__bbox", "result", "payload", "data"):
+                raw = node.get(key)
+                if isinstance(raw, str) and raw.lstrip().startswith(("{", "[", "for (;;);")):
+                    stack.extend(payloads(raw))
             code = node.get("shortcode") or node.get("code")
             if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", code):
                 continue
+            self.matched.add(code)
+            if node.get("video_dash_manifest"):
+                self.segmented.add(code)
             if _is_album(node):
                 children, count = _children(node)
                 self.expected[code] = max(self.expected.get(code, 2), count, len(children))
@@ -175,6 +218,7 @@ class Grid:
                     self.restricted.add(code)
                 continue
             if not complete(node, assets):
+                self.previews.add(code)
                 continue
             old = self.assets.get(code)
             score = (len(assets), int(assets[0].video), sum(a.pixels for a in assets))
@@ -200,8 +244,14 @@ class Grid:
             return "SOURCE_EXPIRED"
         if item.code in self.expected:
             return "INCOMPLETE_CAROUSEL"
+        if item.code not in self.matched:
+            return "NO_MATCHING_NODE"
+        if item.code in self.segmented:
+            return "DASH_ONLY"
         if item.reel or item.code in self.videos:
             return "NO_VIDEO_SOURCE"
+        if item.code in self.previews:
+            return "IMAGE_PREVIEW_ONLY"
         return "NO_MEDIA"
 
     def finished(self, request):
@@ -209,6 +259,9 @@ class Grid:
             u = urlsplit(request.url)
             if (u.scheme == "https" and (u.netloc in access.HOSTS or u.netloc == "i.instagram.com")
                     and (u.path == "/graphql" or u.path.startswith(("/graphql/", "/api/")))):
+                self.stats["responses"] += 1
+                if len(self.pending) == self.pending.maxlen:
+                    self.stats["dropped"] += 1
                 self.pending.append(request)
 
     def release_document(self):
@@ -225,6 +278,7 @@ class Grid:
             self.document = page.url
             self.seen = page.evaluate_handle("() => new WeakMap()")
         for raw in page.evaluate(INLINE_GRID, self.seen) or ():
+            self.stats["inline"] += 1
             for payload in payloads(raw):
                 self.capture(payload)
         while self.pending:
@@ -232,11 +286,12 @@ class Grid:
             try:
                 response = request.response()
                 if not response or response.status != 200:
+                    self.stats["unavailable"] += 1
                     continue
-                mime = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-                if mime not in JSON_TYPES:
-                    continue
-                for payload in payloads(response.text()):
+                content_type = response.headers.get("content-type", "")
+                parsed = False
+                for payload in response_payloads(response, content_type):
+                    parsed = True
                     if isinstance(payload, dict):
                         message = payload.get("message")
                         if message in ("feedback_required", "rate_limit_error"):
@@ -246,7 +301,9 @@ class Grid:
                         if message == "login_required":
                             return "SIGNED_OUT"
                     self.capture(payload)
+                self.stats["parsed" if parsed else "unparsed"] += 1
             except (Error, ValueError, RecursionError):
+                self.stats["read_errors"] += 1
                 continue
 
 

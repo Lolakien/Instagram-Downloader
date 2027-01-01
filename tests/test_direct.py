@@ -75,6 +75,109 @@ class DirectTest(unittest.TestCase):
         self.assertEqual(report["requests"]["lookups"], 0)
         self.assertEqual(report["results"][-1]["result"], "SAVED")
 
+    def test_quick_test_does_not_scroll_or_open_reels_or_posts(self):
+        self.session.visit = Mock(return_value="GRID_VISIBLE")
+        frames = []
+        def evaluate(script, arg):
+            if script == INLINE_GRID:
+                return [json.dumps([dict(PHOTO, code=code) for code in "defg"])]
+            frames.append(arg.get("advance"))
+            return dict(links=[("p", k) for k in "abcdefg"], auth=True, header=True,
+                        media=True, bottom=False, top=0, busy=False, reelsTab=True)
+
+        self.page.evaluate.side_effect = evaluate
+        self.stream.side_effect = [media_response(PNG) for _ in range(3)]
+        options = DownloadOptions(root=self.root, quick=True)
+        self.assertEqual(download_profiles(self.session, ["demo"], options), 0)
+        self.session.visit.assert_called_once_with("demo")
+        self.assertFalse(any(frames))
+        self.page.goto.assert_not_called()
+        self.get.assert_not_called()
+        report = json.loads(next((self.root / "logs").glob("*.json")).read_text())
+        self.assertTrue(report["quick"])
+        self.assertEqual(report["grid_sources"]["ready"], 4)
+        self.assertEqual([row["code"] for row in report["results"]], list("def"))
+        self.assertEqual((report["discovered"], report["saved"]), (7, 3))
+        self.assertEqual(self.stream.call_count, 3)
+
+    def test_quick_test_rejects_opt_in_requests_and_stops_on_warning(self):
+        self.session.visit = Mock(return_value="GRID_VISIBLE")
+        for kw in (dict(lookups=1), dict(browser_one=True), dict(report=Scan("demo"))):
+            with self.assertRaises(ValueError):
+                download_profiles(self.session, ["demo"], DownloadOptions(quick=True, **kw))
+        self.session.visit.assert_not_called()
+        self.session.sample = Mock(return_value=("LIMITED", {}))
+        self.assertEqual(download_profiles(self.session, ["demo"], DownloadOptions(quick=True)), 2)
+        self.session.sample.assert_called_once_with("demo", False, False)
+        self.stream.assert_not_called()
+        self.get.assert_not_called()
+
+    def test_missing_data_is_distinct_from_rejected_sources(self):
+        self.grid.capture([dict(code="b", media_type=2), dict(code="c", video_dash_manifest="<MPD/>"),
+                            dict(code="d", media_type=1, display_url=CDN+"tiny.jpg"),
+                            dict(code="e", media_type=1), dict(code="f", media_type=8)])
+        self.assertEqual(self.batch("abcdef", 0), 1)
+        report = json.loads(next((self.root / "logs").glob("*.json")).read_text())
+        self.assertEqual([row["reason"] for row in report["results"]],
+                         ["NO_MATCHING_NODE", "NO_VIDEO_SOURCE", "DASH_ONLY", "IMAGE_PREVIEW_ONLY",
+                          "NO_MEDIA", "INCOMPLETE_CAROUSEL"])
+        self.assertEqual(report["grid_sources"]["matched"], 5)
+        self.assertEqual(report["grid_sources"]["ready"], 0)
+        self.assertNotIn(CDN, json.dumps(report))
+        self.stream.assert_not_called()
+        self.get.assert_not_called()
+
+    def test_multipart_and_text_wrapped_data_use_only_existing_responses(self):
+        self.page.evaluate.return_value = []
+        for mime, body in [
+                ("text/javascript; charset=utf-8", "for (;;);" + json.dumps(
+                    {"payload": json.dumps({"items": [dict(IMAGE, code="a")]})})),
+                ("multipart/mixed; boundary=abc", "--abc\r\nContent-Type: application/json\r\n\r\n"
+                 + json.dumps(dict(VIDEO, code="b")) + "\r\n--abc--\r\n"),
+                ("text/plain", "alert('ignore')")]:
+            req = Mock(resource_type="fetch", url="https://www.instagram.com/graphql/query")
+            resp = req.response.return_value
+            resp.status = 200
+            resp.headers = {"content-type": mime}
+            resp.text.return_value = body
+            resp.body.return_value = body.encode()
+            self.grid.finished(req)
+        self.grid.drain(self.page)
+        self.page.evaluate.return_value = {"auth": True}
+        self.stream.side_effect = [media_response(PNG), media_response(MP4)]
+        self.assertEqual(self.batch("ab", 0), 0)
+        self.get.assert_not_called()
+        self.assertEqual(self.grid.stats["parsed"], 2)
+        self.assertEqual(self.grid.stats["unparsed"], 1)
+        self.assertEqual(self.session.requests["reused"], 2)
+
+    def test_all_555_deferred_reports_zero_matches_without_traffic(self):
+        scan = Scan("demo")
+        scan.collect([("p", f"p{i}") for i in range(439)], "Posts")
+        scan.collect([("reel", f"r{i}") for i in range(116)], "Reels")
+        self.session.notify = Mock()
+        self.assertEqual(download_profiles(self.session, ["demo"], DownloadOptions(scan, root=self.root)), 1)
+        self.session.notify.assert_any_call("halt", "NO_USABLE_SOURCE")
+        report = json.loads(next((self.root / "logs").glob("*.json")).read_text())
+        self.assertEqual(report["deferred_reasons"], {"NO_MATCHING_NODE": 555})
+        self.assertEqual(report["grid_sources"]["items"], 555)
+        self.assertEqual(report["grid_sources"]["ready"], 0)
+        self.page.goto.assert_not_called()
+        self.page.wait_for_timeout.assert_not_called()
+        self.get.assert_not_called()
+        self.stream.assert_not_called()
+
+    def test_unconfirmed_images_and_reel_covers_are_never_saved(self):
+        self.grid.capture([dict(IMAGE, code="a", media_type=None),
+                           dict(IMAGE, code="b", original_width=2048, original_height=2048),
+                           dict(IMAGE, code="c"), dict(IMAGE, code="d", image_versions2={
+                               "candidates": [{"url": CDN + "thumb.jpg", "width": 320, "height": 240}]})])
+        scan = Scan("demo")
+        scan.collect([("reel" if code == "c" else "p", code) for code in "abcd"], "Posts")
+        self.assertEqual(download_profiles(self.session, ["demo"], DownloadOptions(scan, root=self.root)), 1)
+        self.stream.assert_not_called()
+        self.get.assert_not_called()
+
     def test_budget_defers_misses_but_keeps_cached_items(self):
         self.grid.capture(dict(PHOTO, code="c"))
         self.stream.side_effect = [media_response(PNG), media_response(PNG)]
@@ -266,8 +369,8 @@ class DirectTest(unittest.TestCase):
         self.assertEqual((report["selected"], report["errors"], report["stopped"]),
                          (91, 0, None))
         self.assertEqual(report["deferred"], 91)
-        self.assertEqual(report["results"][0]["reason"], "NO_VIDEO_SOURCE")
-        self.assertEqual(report["results"][-1]["reason"], "NO_MEDIA")
+        self.assertEqual(report["deferred_reasons"], {"NO_MATCHING_NODE": 91})
+        self.assertEqual(report["grid_sources"]["matched"], 0)
         self.page.wait_for_timeout.assert_not_called()
 
     def test_profile_warning_stops_before_any_request(self):

@@ -61,6 +61,18 @@ class DownloadTest(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["download"].lookups, 0)
             self.assertIn("Lookups=0", self.out.getvalue())
 
+    def test_cli_quick_test_uses_no_extra_requests(self):
+        args = ["--download", "--quick-test", ORIGIN + "/example/"]
+        with patch("instagram_downloader.access.run", return_value=0) as run, redirect_stderr(StringIO()):
+            for extra in (["--max-lookups", "1"], ["--sample"], [ORIGIN + "/other/"]):
+                with self.assertRaises(SystemExit):
+                    main(args + extra)
+            run.assert_not_called()
+            main(args)
+            options = run.call_args.kwargs["download"]
+            self.assertTrue(options.quick)
+            self.assertEqual(options.lookups, 0)
+
     def test_invalid_inputs_never_open_browser(self):
         with patch("instagram_downloader.access.run") as run, redirect_stderr(StringIO()):
             for args in (["--from-report", str(self.report)], ["--download", "--limit", "0", ORIGIN + "/u/"],

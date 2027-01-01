@@ -242,7 +242,7 @@ class WorkerTest(unittest.TestCase):
         self.worker.start()
         self.assertEqual(self.wait_for("result"), (0, "DEFERRED", 0))
         self.assertEqual(self.wait_for("result"), (1, "DEFERRED", 0))
-        self.assertEqual(self.wait_for("done"), (1, "PENDING_SOURCES"))
+        self.assertEqual(self.wait_for("done"), (1, "NO_USABLE_SOURCE"))
         self.assertFalse(self.cleanup.is_set())
         self.visits.assert_called_once_with()
         self.opened.assert_not_called()
