@@ -198,3 +198,33 @@ class FlatStorageTest(unittest.TestCase):
             storage.already_saved("demo", self.post, self.root)
         self.assertFalse(storage.repairable("demo", self.post, self.root))
         self.assertEqual(victim.read_bytes(), PNG)
+
+    def test_journal_recovers_interrupted_verified_copy_only(self):
+        legacy = self.legacy(self.post, PNG)
+        target = legacy.parent / "IG_Ab_12-_01.png"
+        # Interruption after writing the plan but before publishing.
+        with patch.object(catalog, "place", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.migrate("--apply")
+        target.write_bytes(b"unrelated")
+        self.assertIn("Held=1", self.migrate(held=True))
+        self.assertEqual(target.read_bytes(), b"unrelated")
+        target.write_bytes(PNG)
+        self.assertIn("Moved=1", self.migrate("--apply"))
+        self.assertFalse(legacy.exists())
+        self.assertTrue(storage.already_saved("demo", self.post, self.root))
+
+    def test_reconcile_publication_requires_all_matching_files(self):
+        directory = self.base / "Posts"
+        directory.mkdir(parents=True)
+        names = ["IG_Ab_12-_01.png", "IG_Ab_12-_02.png"]
+        manifest = json.dumps([[n, len(PNG), hashlib.sha256(PNG).hexdigest()] for n in names])
+        with catalog.database(self.base, write=True) as db:
+            db.execute("INSERT INTO pending_album VALUES(?,?,?)", (self.post.code, 0, manifest))
+        (directory / names[0]).write_bytes(PNG)
+        storage.recover_publications(self.base)
+        self.assertFalse(storage.already_saved("demo", self.post, self.root))
+        (directory / names[1]).write_bytes(PNG)
+        storage.recover_publications(self.base)
+        self.assertTrue(storage.already_saved("demo", self.post, self.root))
+        with catalog.database(self.base) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM pending_album").fetchone()[0], 0)

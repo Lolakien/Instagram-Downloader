@@ -70,6 +70,12 @@ class Entry:
 
 
 def ensure_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS pending_album(
+        code TEXT PRIMARY KEY, reel INTEGER, manifest TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS migration_intent(
+        code TEXT PRIMARY KEY, reel INTEGER, manifest TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS album_counts(
+        code TEXT PRIMARY KEY, expected INTEGER NOT NULL CHECK(expected>=2))""")
     db.execute("CREATE TABLE IF NOT EXISTS items(code TEXT PRIMARY KEY, reel INTEGER NOT NULL)")
     db.execute("""CREATE TABLE IF NOT EXISTS media_files(
         code TEXT NOT NULL, reel INTEGER NOT NULL, position INTEGER NOT NULL,
@@ -125,12 +131,27 @@ def lookup(db, code):
     return item, entries
 
 
+def remember(db, counts):
+    db.executemany("""INSERT INTO album_counts(code,expected) VALUES(?,?)
+        ON CONFLICT(code) DO UPDATE SET expected=excluded.expected
+        WHERE excluded.expected>album_counts.expected""", counts)
+
+
+def expectations(db):
+    if db is None or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='album_counts'").fetchone():
+        return {}
+    return dict(db.execute("SELECT code,expected FROM album_counts"))
+
+
 def record(db, item, entries):
     if not entries:
         conflict()
     db.execute("""INSERT INTO items(code,reel) VALUES (?,?)
                   ON CONFLICT(code) DO UPDATE SET reel=MAX(items.reel,excluded.reel)""",
                (item.code, int(item.reel)))
+    if len(entries) > 1:
+        remember(db, [(item.code, len(entries))])
     db.execute("DELETE FROM media_files WHERE code=?", (item.code,))
     db.executemany("""INSERT INTO media_files(code,reel,position,total,filename,bytes,sha256)
                       VALUES (?,?,?,?,?,?,?)""",

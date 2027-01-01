@@ -26,7 +26,7 @@ from .storage import first_file
 FULL, SCAN, RESUME = range(3)
 ALL, SAMPLE, LIMIT, MODE_OPTION = range(4)
 HELP = {
-    "NO_USABLE_SOURCE": "No usable source for the selection. See grid_sources in the download log.",
+    "NO_USABLE_SOURCE": "No source available. Run Scan & Download to refresh. Check Pending in the log.",
     "PENDING_SOURCES": "Some items lack a complete source. See Pending and the download log.",
     "LOOKUPS_PAUSED": "3 lookups found no source. Further lookups stopped for this run.",
     "REPEATED_FAILURES": "3 consecutive failures. Session kept open. Use Resume to retry.",
@@ -246,7 +246,10 @@ class Window(QWidget):
                                (3, "Skipped", "#ffbc69"), (4, "Failed", "#ff809b")):
             card = panel(layout, 1)
             self.cards.append(card)
-            card.addWidget(label(name))
+            title = label(name)
+            if i == 0:
+                self.total_title = title
+            card.addWidget(title)
             counter = label("0", "metric")
             counter.setStyleSheet(f"color:{color}")
             counter.setAccessibleName(name)
@@ -428,6 +431,9 @@ class Window(QWidget):
         self.scan_complete = False
         self.restored = 0
         self.request_summary = ""
+        self.source_summary = self.remaining_summary = self.scan_note = ""
+        self.known = None
+        self.total_title.setText("Known" if self.mode == RESUME else "Discovered")
 
     def controls(self):
         stopping = self.worker and self.worker.stopping.is_set()
@@ -573,7 +579,8 @@ class Window(QWidget):
             self.controls()
 
     def queue(self, discovered, items):
-        self.stats[:2] = [discovered + self.restored, len(items)]
+        total = self.known if self.known is not None else discovered + self.restored
+        self.stats[:2] = [total, len(items)]
         self.results.replace([[i.code, "Reel" if i.reel else "Post", "WAITING", 0] for i in items])
 
     def finish(self, text):
@@ -600,11 +607,29 @@ class Window(QWidget):
         elif key == "scan_report":
             status, self.last_scan, data = args
             self.stats[0] = data["total"]
+            if status == "COMPLETED" and data.get("reels_tab") == "NOT_SEEN":
+                self.scan_note = "Reels tab not confirmed"
             if self.mode == SCAN or status != "COMPLETED":
                 self.results.replace([[i["code"], i["type"], "SCANNED", 0] for i in data["items"]])
             self.controls()
         elif key == "restoring":
             self.status.setText("Checking saved items…")
+        elif key == "checking":
+            self.status.setText(f"Checking history {number(args[0])} / {number(args[1])}")
+        elif key == "known":
+            self.known = args[0]
+        elif key == "sources":
+            ready, expired, risk = args
+            self.source_summary = f"Ready at start {ready} · Expired {expired}"
+            if risk:
+                self.source_summary += f" · May expire {risk}"
+            if not ready and not self.lookups.value():
+                self.source_summary += " · Scan again for missing sources"
+        elif key == "remaining":
+            left, pending, reasons = args
+            self.remaining_summary = f"Unprocessed {left}" if left else ""
+            if pending:
+                self.remaining_summary += " " + ", ".join(f"{k} {v}" for k, v in reasons.items())
         elif key == "restored":
             self.restored = args[0]
             self.controls()
@@ -667,7 +692,7 @@ class Window(QWidget):
 
     def refresh(self):
         for i, counter in self.counters.items():
-            counter.setText(number(self.stats[i] + (self.restored if i == 3 else 0)))
+            counter.setText(number(self.stats[i]))
         found, selected, saved, skipped, errors = self.stats
         n = saved + skipped + errors
         if self.started is not None:
@@ -689,7 +714,10 @@ class Window(QWidget):
         summary = f"Showing {number(count)} item" + ("" if count == 1 else "s")
         if self.restored:
             summary += f"   ·   {number(self.restored)} already saved"
-        self.hint.setText(self.notice or self.request_summary or summary)
+        details = [self.request_summary or summary, self.source_summary, self.remaining_summary, self.scan_note]
+        if self.restored and self.request_summary:
+            details.append(f"Already saved {number(self.restored)}")
+        self.hint.setText(self.notice or " · ".join(x for x in details if x))
         self.filter.setEnabled(bool(self.results.rows))
         if count:
             self.pages.setCurrentWidget(self.table)

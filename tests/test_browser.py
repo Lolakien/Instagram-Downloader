@@ -13,7 +13,7 @@ from instagram_downloader.access import Session, check
 from instagram_downloader.download import DownloadOptions
 from instagram_downloader.media import Item, MediaError
 from instagram_downloader.permalink import open_item
-from tests.media_samples import MP4, PNG, media_response
+from tests.media_samples import MP4, media_response, sample_png
 from instagram_downloader.discovery import Scan, discover
 
 NAV = '<a href="/direct/inbox/">Inbox</a>'
@@ -195,7 +195,7 @@ class BrowserTest(unittest.TestCase):
         self.reels += """<script>fetch('/graphql/query').then(r=>r.json())</script>"""
         self.data = {"items": [dict(video, code="abc")]}
         with patch("instagram_downloader.storage.httpx.stream", side_effect=[
-                media_response(PNG), media_response(PNG), media_response(MP4), media_response(MP4)]) as http:
+                media_response(sample_png(1080, 1350)), media_response(sample_png(1080, 1350)), media_response(MP4), media_response(MP4)]) as http:
             self.assertEqual(check(self.session, ["example"], download=DownloadOptions()), 0)
             self.assertEqual([c.args[1].rsplit("/", 1)[-1] for c in http.call_args_list], ["p", "p", "z", "z"])
         self.assertEqual(self.visits, ["/accounts/login/", "/example/", "/example/reels/"])
@@ -262,7 +262,8 @@ class BrowserTest(unittest.TestCase):
             <button aria-label="Next">Next</button></article>
         """
         with patch("instagram_downloader.permalink.MEDIA_WAIT", 0.1):
-            assets = open_item(self.session, Item("a", False))
-            self.assertEqual(assets[0].url, "https://img.cdninstagram.com/a")
+            # A DOM preview without source dimensions cannot establish full quality.
+            with self.assertRaisesRegex(MediaError, "IMAGE_PREVIEW_ONLY"):
+                open_item(self.session, Item("a", False))
             with self.assertRaisesRegex(MediaError, "INCOMPLETE_CAROUSEL"):
                 open_item(self.session, Item("b", False))

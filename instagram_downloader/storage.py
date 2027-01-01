@@ -1,5 +1,6 @@
 """Save a post only when every file has been received and checked."""
 import hashlib
+import json
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
@@ -9,6 +10,7 @@ import httpx
 from PIL import Image
 
 from . import catalog
+from .verify import verify_video
 from .media import Asset, Item, MediaError, direct_url
 
 ROOT = Path("downloads")
@@ -60,7 +62,7 @@ def _video_track(file, start: int, end: int) -> bool:
     return False
 
 
-def validate(path: Path, video: bool) -> str:
+def validate(path: Path, video: bool, asset: Asset | None = None) -> str:
     if video:
         ftyp = payload = track = False
         with path.open("rb") as file:
@@ -73,6 +75,10 @@ def validate(path: Path, video: bool) -> str:
                     track = _video_track(file, start, end)
         if not (ftyp and payload and track):
             raise MediaError("INVALID_VIDEO")
+        try:
+            verify_video(path)
+        except ValueError:
+            raise MediaError("VIDEO_VERIFY_FAILED") from None
         return "mp4"
     try:
         with Image.open(path, formats=list(IMAGES)) as image:
@@ -80,6 +86,13 @@ def validate(path: Path, video: bool) -> str:
             image.verify()
         with Image.open(path, formats=list(IMAGES)) as image:
             image.load()
+            if asset and asset.width and asset.height:
+                # A portrait may be stored landscape and rotated by EXIF.
+                actual = image.size
+                if image.getexif().get(274, 1) in (5, 6, 7, 8):
+                    actual = actual[::-1]
+                if actual != (asset.width, asset.height):
+                    raise MediaError("IMAGE_SIZE_MISMATCH")
         return extension
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         raise MediaError("INVALID_IMAGE") from None
@@ -151,12 +164,22 @@ def first_file(profile, item, root=None):
     return path
 
 
-def already_saved(profile: str, item: Item, root: Path | None = None) -> bool:
+def already_saved(profile: str, item: Item, root: Path | None = None, *, expected=None, db=None) -> bool:
     base = profile_dir(profile, root)
-    with catalog.database(base) as db:
+    if db is None:
+        with catalog.database(base) as reader:
+            if reader is None:
+                stored, entries, legacy = _current(base, item, None)
+            else:
+                return already_saved(profile, item, root, expected=expected, db=reader)
+    else:
         stored, entries, legacy = _current(base, item, db)
+        if expected is None:
+            expected = catalog.expectations(db).get(item.code)
     if not entries:
         return False
+    if len(entries) < (expected or 1):
+        raise MediaError("INCOMPLETE_CAROUSEL")
     catalog.verify_files(legacy or catalog.category(base, stored.reel), entries,
                          legacy=legacy is not None)
     return True
@@ -189,31 +212,87 @@ def repairable(profile, item, root=None):
         return False
 
 
+def recover_publications(base):
+    """Recover a committed plan only if all target files are already verified."""
+    with catalog.database(base) as db:
+        if db is None or not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_album'").fetchone():
+            return
+        if not db.execute("SELECT 1 FROM pending_album LIMIT 1").fetchone():
+            return
+    with catalog.database(base, write=True) as db:
+        for code, reel, raw in db.execute("SELECT code,reel,manifest FROM pending_album").fetchall():
+            catalog.check_code(code)
+            item = Item(code, bool(reel))
+            directory = catalog.category(base, item.reel)
+            try:
+                rows = json.loads(raw)
+                if not isinstance(rows, list) or not rows:
+                    catalog.conflict()
+                entries = [catalog.Entry(*row) for row in rows]
+                for index, entry in enumerate(entries, 1):
+                    ext = entry.name.rsplit(".", 1)[-1]
+                    if entry.name != catalog.filename(item, index, ext, len(entries)):
+                        catalog.conflict()
+                _check_targets(directory, item, {e.name for e in entries})
+                catalog.verify_files(directory, entries)
+            except (MediaError, OSError, TypeError, ValueError, AttributeError, RecursionError):
+                # Never delete or adopt an incomplete or unrelated file.
+                continue
+            catalog.record(db, item, entries)
+            db.execute("DELETE FROM pending_album WHERE code=?", (code,))
+
+
 def _publish(base, previous, entries, temp):
     stored, old, legacy = previous
     directory = catalog.category(base, stored.reel)
+    manifest = json.dumps([(e.name, e.size, e.digest) for e in entries])
+    with catalog.database(base, write=True) as db:
+        if _current(base, stored, db) != previous:
+            catalog.conflict()
+        _check_targets(directory, stored, set() if legacy else {e.name for e in old})
+        db.execute("INSERT OR REPLACE INTO pending_album VALUES(?,?,?)",
+                   (stored.code, int(stored.reel), manifest))
     saved = []
     published = []
     try:
         with catalog.database(base, write=True) as db:
-            if _current(base, stored, db) != previous:
+            plan = db.execute("SELECT reel,manifest FROM pending_album WHERE code=?",
+                              (stored.code,)).fetchone()
+            if plan != (int(stored.reel), manifest) or _current(base, stored, db) != previous:
                 catalog.conflict()
             _check_targets(directory, stored, set() if legacy else {e.name for e in old})
+            unchanged = set()
+            if old and not legacy:
+                # Verified matching slides can stay in place during an expansion.
+                for entry in set(old).intersection(entries):
+                    try:
+                        entry.verify(directory / entry.name)
+                    except MediaError:
+                        continue
+                    unchanged.add(entry)
             if old:
-                backup = Path(mkdtemp(prefix=".backup-", dir=base))
-                paths = [legacy] if legacy else [directory / e.name for e in old]
+                paths = [legacy] if legacy else [directory / e.name for e in old if e not in unchanged]
+                if paths:
+                    backup = Path(mkdtemp(prefix=".backup-", dir=base))
                 for path in paths:
                     if catalog.exists(path):
                         dest = backup / path.name
                         path.rename(dest)
                         saved.append((dest, path))
             for entry in entries:
+                if entry in unchanged:
+                    continue
                 dest = directory / entry.name
                 linked = catalog.place(temp / entry.name, dest)
                 published.append(dest)
                 if not linked:
                     entry.verify(dest)
+            known = db.execute("SELECT expected FROM album_counts WHERE code=?", (stored.code,)).fetchone()
+            if known and len(entries) < known[0]:
+                raise MediaError("INCOMPLETE_CAROUSEL")
             catalog.record(db, stored, entries)
+            db.execute("DELETE FROM pending_album WHERE code=?", (stored.code,))
     except BaseException:
         for path in reversed(published):
             path.unlink(missing_ok=True)
@@ -232,7 +311,7 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
     with catalog.database(base) as db:
         previous = _current(base, item, db)
     stored, old, legacy = previous
-    if old and (not repair or len(assets) != len(old)):
+    if old and (not repair or len(assets) < len(old)):
         catalog.conflict()
     directory = catalog.category(base, stored.reel)
     _check_targets(directory, stored, set() if legacy else {e.name for e in old})
@@ -246,7 +325,7 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
             if on_request:
                 on_request()
             digest = _receive(asset, part, poll)
-            ext = validate(part, asset.video)
+            ext = validate(part, asset.video, asset)
             name = catalog.filename(stored, i, ext, len(assets))
             entries.append(catalog.Entry(name, part.stat().st_size, digest))
             part.rename(temp / name)

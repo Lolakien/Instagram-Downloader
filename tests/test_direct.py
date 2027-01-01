@@ -12,9 +12,10 @@ from instagram_downloader.direct import INLINE_GRID, Grid, lookup
 from instagram_downloader.discovery import Scan
 from instagram_downloader.download import DownloadOptions, download_profiles
 from instagram_downloader.media import MediaError
-from tests.media_samples import MP4, PNG, media_response
+from tests.media_samples import MP4, media_response, sample_png
 from tests.test_media import IMAGE, VIDEO, POST, REEL, CDN
 
+PNG = sample_png(1080, 1920)
 PHOTO = dict(IMAGE, original_width=1080, original_height=1920)
 
 

@@ -129,6 +129,8 @@ def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> st
         scan.collect(links, tab)
         if getattr(session, "history", None) is not None:
             session.history.add(links, tab)
+            if getattr(session, "grid", None) is not None:
+                session.history.remember(session.grid.expected, scan.sources)
         before = len(seen)
         seen.update(code for _, code in links)
         position = (frame["top"], frame["bottom"], len(seen))

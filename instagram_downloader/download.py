@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 
 from playwright.sync_api import Error
 
-from . import permalink, storage
+from . import catalog, permalink, storage
 from .access import STOP, Session
 from .discovery import INTERVAL_MS, Scan, scan_and_report
 from .media import Item, MediaError
@@ -15,7 +15,7 @@ from .direct import DEFAULT_LOOKUPS, Grid, check_access, collect_grid, open_item
 
 RUNS = Path("local/runs")
 HALT = STOP | {"AUTH_UNKNOWN", "UNEXPECTED_PAGE", "RESTRICTED_MEDIA"}
-MISSING_SOURCE = {"DEFERRED", "NO_MEDIA", "NO_VIDEO_SOURCE", "INCOMPLETE_CAROUSEL"}
+MISSING_SOURCE = {"IMAGE_PREVIEW_ONLY", "DEFERRED", "NO_MEDIA", "NO_VIDEO_SOURCE", "INCOMPLETE_CAROUSEL"}
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,8 @@ class DownloadOptions:
     lookups: int = DEFAULT_LOOKUPS
     browser_one: bool = False
     quick: bool = False
+    already: int = 0
+    known: int | None = None
 
 
 def select(scan: Scan, options: DownloadOptions) -> list[Item]:
@@ -43,10 +45,17 @@ def select(scan: Scan, options: DownloadOptions) -> list[Item]:
 
 
 def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=False, browser_one=False) -> int:
+    grid = session.grid
+    if item.code in grid.restricted:
+        raise MediaError("RESTRICTED_MEDIA")
+    expected = grid.expected.get(item.code, 1)
     try:
-        if storage.already_saved(name, item, root):
+        if storage.already_saved(name, item, root, expected=expected):
             return 0
-    except MediaError:
+    except MediaError as exc:
+        # More confirmed slides than before: replace only with a complete set.
+        if str(exc) == "INCOMPLETE_CAROUSEL":
+            repair = True
         if not repair or not storage.repairable(name, item, root):
             raise
     if not browser_one and session.requests["lookups"] >= session.lookup_limit and not session.grid.get(item):
@@ -58,6 +67,11 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
         assets = permalink.open_item(session, item)
     else:
         assets = open_item(session, item)
+
+    if len(assets) < expected:
+        raise MediaError("INCOMPLETE_CAROUSEL")
+    if item.code in grid.videos and len(assets) == 1 and not assets[0].video:
+        raise MediaError("NO_VIDEO_SOURCE")
 
     def check():
         session.checkpoint()
@@ -91,6 +105,15 @@ def _initial_grid(session: Session, scan: Scan) -> str:
 def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     items = select(scan, options)
     grid = session.grid
+    base = storage.profile_dir(scan.name, options.root)
+    storage.recover_publications(base)
+    observed = [(code, count) for code, count in grid.expected.items()
+                if code in scan.sources]
+    with catalog.database(base, write=bool(observed)) as db:
+        if observed:
+            catalog.remember(db, observed)
+        for code, count in catalog.expectations(db).items():
+            grid.expected[code] = max(count, grid.expected.get(code, 1))
     sources = grid.summary(items)
     print(f"GridSources={sources}", flush=True)
     if options.quick:
@@ -101,10 +124,22 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 ready = [item]
                 break
             if grid.get(item):
+                try:
+                    if storage.already_saved(scan.name, item, options.root,
+                                             expected=grid.expected.get(item.code, 1)):
+                        continue
+                except MediaError:
+                    pass
                 ready.append(item)
+                if len(ready) == 3:
+                    break
         items = (ready or items)[:3]
     if options.browser_one:
         items = items[:1]
+    if not options.browser_one:
+        items, risk = grid.schedule(items, INTERVAL_MS)
+        sources["at_risk"] = risk
+        session.notify("sources", sources["ready"], sources["expired"], risk)
     print(f"Profile=@{scan.name} Discovered={len(scan.sources)} Selected={len(items)}", flush=True)
     session.notify("queue", len(scan.sources), items)
     results = []
@@ -125,8 +160,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 count = _one(session, scan.name, item, options.root, repair=options.repair,
                              browser_one=options.browser_one)
                 status = "SAVED" if count else "SKIPPED"
-                if count:
-                    misses = 0
+                misses = 0
                 saved += bool(count)
                 skipped += not count
                 files += count
@@ -142,6 +176,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                     reason = session.grid.missing_reason(item) if status == "DEFERRED" else status
                     status = "DEFERRED"
                     deferred += 1
+                    misses = 0
                 else:
                     errors += 1
                     misses += 1
@@ -173,10 +208,13 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
         stopped = "CANCELLED"
 
     session.notify("requests", dict(session.requests), deferred)
+    unprocessed = [i.code for i in items[len(results):]]
     reasons = dict(Counter(row["reason"] for row in results if "reason" in row))
+    session.notify("remaining", len(unprocessed), deferred, reasons)
     if reasons:
         print(f"DeferredReasons={reasons}", flush=True)
     print(f"Requests={session.requests} Deferred={deferred}", flush=True)
+    print(f"AlreadySaved={options.already} Unprocessed={len(unprocessed)}", flush=True)
     if stopped:
         session.notify("halt", stopped)
         print(f"Stopped={stopped} Remaining={len(items) - len(results) + deferred}")
@@ -186,6 +224,8 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
         with NamedTemporaryFile("w", encoding="utf-8", dir=RUNS, prefix=f"run_{scan.name}_",
                                suffix=".json", delete=False) as file:
             json.dump({"profile": scan.name, "discovered": len(scan.sources), "selected": len(items),
+                       "already_saved": options.already, "known": options.known,
+                       "unprocessed": len(unprocessed), "unprocessed_codes": unprocessed,
                        "saved": saved, "skipped": skipped, "errors": errors, "files": files,
                        "stopped": stopped, "deferred": deferred, "requests": dict(session.requests),
                        "grid_sources": sources, "deferred_reasons": reasons, "quick": options.quick,
@@ -238,7 +278,12 @@ def download_profiles(session: Session, names: list[str], options: DownloadOptio
             if not isinstance(session.grid, Grid) or session.grid.name != name:
                 session.grid = Grid(name)
             print(f"Source=REPORT Restored={len(scan.sources)}", flush=True)
-        result = max(result, _batch(session, scan, options))
+        try:
+            result = max(result, _batch(session, scan, options))
+        except (MediaError, OSError) as exc:
+            session.notify("halt", str(exc) if isinstance(exc, MediaError) else "SAVE_ERROR")
+            print("Cannot read or update profile history.", flush=True)
+            return 2
         if result == 2:
             break
     return result

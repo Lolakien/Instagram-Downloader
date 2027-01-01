@@ -3,8 +3,8 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 
-from . import discovery
-from .catalog import ensure_schema, exists
+from . import discovery, storage
+from .catalog import ensure_schema, exists, remember
 from .media import MediaError
 from .discovery import Scan
 from .profiles import InputError
@@ -14,6 +14,7 @@ class History:
     def __init__(self, db, name):
         self.db = db
         self.name = name
+        self.counts = {}
 
     def add(self, links, tab):
         rows = [(code, int(tab == "Reels" or route == "reel")) for route, code in links]
@@ -24,6 +25,14 @@ class History:
                 """INSERT INTO items(code, reel) VALUES(?, ?)
                    ON CONFLICT(code) DO UPDATE SET reel=1
                    WHERE excluded.reel=1 AND items.reel=0""", rows)
+
+    def remember(self, expected, sources):
+        changes = [(k, n) for k, n in expected.items()
+                   if k in sources and n > self.counts.get(k, 0)]
+        if changes:
+            with self.db:
+                remember(self.db, changes)
+            self.counts.update(changes)
 
     def restore(self):
         scan = Scan(self.name)
@@ -61,6 +70,10 @@ def profile_history(root, name, checkpoint):
     except MediaError as exc:
         raise OSError("Unsafe history location") from exc
     folder.mkdir(parents=True, exist_ok=True)
+    try:
+        storage.recover_publications(folder)
+    except MediaError as exc:
+        raise OSError("Cannot reconcile profile history") from exc
     with closing(sqlite3.connect(path)) as db:
         ensure_schema(db)
         history = History(db, name)

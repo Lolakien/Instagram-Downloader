@@ -1,11 +1,16 @@
 """Offline migration of verified IG_<code> folders. Preview unless --apply is given."""
 import argparse
+import json
 import os
 import re
 from pathlib import Path
 
 from . import catalog, storage
 from .media import Item, MediaError
+
+
+def _manifest(entries):
+    return json.dumps([(e.name, e.size, e.digest) for e in entries])
 
 
 def _plan(base, item, legacy, db):
@@ -16,6 +21,12 @@ def _plan(base, item, legacy, db):
     other = catalog.category(base, not item.reel)
     if catalog.exists(other) and catalog.exists(other / legacy.name):
         catalog.conflict()
+    intent = None
+    if db is not None and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='migration_intent'").fetchone():
+        intent = db.execute("SELECT manifest FROM migration_intent WHERE code=? AND reel=?",
+                            (item.code, int(item.reel))).fetchone()
+    owns_copy = intent == (_manifest(entries),)
     directory = legacy.parent
     storage._check_targets(directory, item, {e.name for e in entries})
     todo = []
@@ -28,7 +39,7 @@ def _plan(base, item, legacy, db):
             catalog.conflict()
         if catalog.exists(target):
             # An interruption can leave a verified link before the SQLite commit.
-            if not current and not os.path.samefile(source, target):
+            if not current and not owns_copy and not os.path.samefile(source, target):
                 catalog.conflict()
             entry.verify(target)
         elif current:
@@ -44,6 +55,10 @@ def migrate_one(base, item, legacy, *, apply):
     if not apply:
         return len(entries)
 
+    with catalog.database(base, write=True) as db:
+        entries, _ = _plan(base, item, legacy, db)
+        db.execute("INSERT OR REPLACE INTO migration_intent VALUES(?,?,?)",
+                   (item.code, int(item.reel), _manifest(entries)))
     created = []
     try:
         with catalog.database(base, write=True) as db:
@@ -54,6 +69,7 @@ def migrate_one(base, item, legacy, *, apply):
                 created.append(target)
             catalog.verify_files(legacy.parent, entries)
             catalog.record(db, item, entries)
+            db.execute("DELETE FROM migration_intent WHERE code=?", (item.code,))
     except BaseException:
         for path in reversed(created):
             path.unlink(missing_ok=True)

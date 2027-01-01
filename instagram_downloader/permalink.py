@@ -6,7 +6,8 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error
 
 from . import access
-from .media import Asset, Item, MediaError, matching_nodes, resolve
+from .direct import verified_assets
+from .media import Asset, Item, MediaError, matching_nodes
 
 MEDIA_WAIT = 12
 
@@ -132,10 +133,10 @@ def open_item(session: access.Session, item: Item) -> list[Asset]:
                 if session.stop:
                     raise MediaError(session.stop)
                 try:
-                    assets = resolve(nodes, item)
+                    assets = verified_assets(nodes, item)
                 except MediaError as exc:
                     last_error = str(exc)
-                    if last_error == "RESTRICTED_MEDIA":
+                    if last_error in ("RESTRICTED_MEDIA", "IMAGE_PREVIEW_ONLY"):
                         raise
                 else:
                     check_access(session, item)
@@ -148,7 +149,7 @@ def open_item(session: access.Session, item: Item) -> list[Asset]:
         if last_error in ("NO_MEDIA", "NO_VIDEO_SOURCE", "AUTH_UNKNOWN"):
             single = page.evaluate(SINGLE, item.code)
             if single:
-                return resolve(nodes + [single], item)
+                return verified_assets(nodes + [single], item)
         raise MediaError(last_error)
     finally:
         page.remove_listener("requestfinished", finished)

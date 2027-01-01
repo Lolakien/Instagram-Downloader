@@ -4,12 +4,36 @@
 
 Nhập URL Profile một lần để quét lưới chính và tab Reels, gộp các mã bài trùng rồi tải từng bài trong cùng phiên Chromium. Chỉ sử dụng với nội dung bạn có quyền truy cập, tự động hóa và tải xuống.
 
+## Bản 0.8.0 · `fix/download-integrity`
+
+- Giữ cấu trúc file phẳng trong Posts và Reels. CSDL tự bổ sung số mục đã xác nhận của album. Lần quét mới nhận diện thêm slide sẽ kiểm tra lại bài cũ. Chỉ cập nhật khi có bộ file đầy đủ. Giữ các slide giống hệt, sao lưu bản cần thay vào `.backup-*`. Khi đã biết album có nhiều file, một ảnh riêng lẻ không đủ để ghi nhận hoàn tất.
+- Grid, Lookup và Browser (1) cùng kiểm tra thông tin loại bài và chất lượng. Ảnh thiếu bằng chứng nguồn có thể vào Pending. `IMAGE_SIZE_MISMATCH` nghĩa là kích thước ảnh giải mã khác thông tin ứng viên. `VIDEO_VERIFY_FAILED` cần kiểm tra FFmpeg và file.
+- **Known** là tổng số mã trong lịch sử khi Resume. **Already saved** chỉ tính bài đã được kiểm tra và loại trước lúc chọn hàng đợi. Với Custom N và Browser (1), app dừng kiểm tra khi đã đủ N mục còn thiếu. **Skipped** chỉ đếm trong hàng đợi hiện tại. Pending có thể gồm bài thiếu nguồn và bài chưa xử lý.
+- Khi 3 mục liên tiếp lỗi, ứng dụng dừng lượt. Skipped và Deferred ngắt chuỗi này. Khi có cảnh báo hạn chế truy cập, app dừng ngay và giữ Chromium để kiểm tra.
+- **Ready at start**, **Expired** và **May expire** mô tả nguồn khi chuẩn bị hàng đợi. Nếu riêng thời gian chờ đã có thể làm nguồn hết hạn, app ưu tiên nguồn hết hạn sớm trong tập đã chọn. Đây là ước tính. Thời gian truyền và Pause có thể làm thêm nguồn hết hạn. Mặc định Lookups vẫn bằng 0 và thời hạn nguồn là 30 phút. Có thể chạy Scan & Download để lấy lại nguồn khi được phép. App không tự quét lại hoặc lưu URL tạm vào CSDL.
+- Nếu tab Reels chưa được xác nhận, hãy xem cảnh báo ở giao diện hoặc `reels_tab` trong báo cáo. Quét hoàn tất chỉ tính các lưới tìm thấy.
+- Khi mở lại profile, app chỉ phục hồi bộ file ghi dở khớp toàn bộ nhật ký và SHA-256. Nếu chuyển thư mục bị gián đoạn, chạy lại Preview. Bản sao trùng nội dung chỉ được nhận khi có nhật ký chuyển đổi khớp hoặc cùng file vật lý. Nếu có Held, giữ nguyên dữ liệu để đối chiếu.
+
+### Kiểm tra video tùy chọn
+
+Nếu muốn giải mã toàn bộ video mới trước khi lưu, cài FFmpeg và chạy lệnh dưới trong PowerShell trước khi mở app. Có thể tốn thêm CPU và thời gian. Video không có tiếng vẫn hợp lệ. Chế độ này kiểm tra khả năng giải mã file đã nhận, không xác nhận được nguồn gốc hay âm thanh có bị thiếu từ phía máy chủ.
+
+```powershell
+$env:DOWNLOADER_VERIFY_VIDEO = "1"
+```
+
+Để trở về mặc định, mở cửa sổ PowerShell mới hoặc chạy `Remove-Item Env:DOWNLOADER_VERIFY_VIDEO`. Kiểm tra có giới hạn 10 phút mỗi file.
+
+### Cách đọc thống kê
+
+Mỗi ID trong lượt tải thuộc một nhóm khi kết thúc. **Selected = Saved + Skipped + Errors + Deferred + Unprocessed**. Files là số file thuộc các mục lưu thành công. Nhật ký JSON trong `local/runs` có thể chứa tên profile và mã nội dung. Không chia sẻ nguyên thư mục này. Giữ riêng `history.sqlite3`, bản dự phòng và media. Chạy từ thư mục dự án để các đường dẫn tương đối nhất quán.
+
 ## Cài đặt lần đầu
 
 Dùng PowerShell trong thư mục chứa các dự án. Cần Git và Python 3.11 trở lên.
 
 ```powershell
-git clone --branch feature/gui https://github.com/Lolakien/Instagram-Downloader.git
+git clone --branch fix/download-integrity https://github.com/Lolakien/Instagram-Downloader.git
 Set-Location Instagram-Downloader
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
@@ -17,7 +41,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -m playwright install chromium
 ```
 
-Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch feature/gui` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
+Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch fix/download-integrity` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
 
 ## Mở giao diện
 
@@ -25,8 +49,8 @@ Nếu đã có dự án và đang dùng PowerShell trong `.venv`, chạy các l�
 
 ```powershell
 git fetch origin
-git switch feature/gui
-git pull --ff-only origin feature/gui
+git switch fix/download-integrity
+git pull --ff-only origin fix/download-integrity
 python -m pip install -e ".[gui]"
 python -m instagram_downloader.gui
 ```
@@ -81,7 +105,7 @@ $profileUrl = Read-Host "Instagram Profile URL"
 python -m instagram_downloader --download --quick-test $profileUrl
 ```
 
-**Quick test** chỉ tạo nhật ký tải, không đánh dấu Profile đã quét xong. **Sample 3** và **Custom** vẫn áp dụng sau khi quét hết Profile trong chế độ thông thường.
+**Quick test** tạo nhật ký tải và lưu thông tin file thành công, không đánh dấu Profile đã quét xong. **Sample 3** và **Custom** vẫn áp dụng sau khi quét hết Profile trong chế độ thông thường.
 
 Đọc dòng `GridSources` trong PowerShell hoặc `grid_sources` trong **Download log**. Các số đếm không chứa URL media hoặc thông tin đăng nhập.
 

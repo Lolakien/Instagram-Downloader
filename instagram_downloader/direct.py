@@ -158,9 +158,24 @@ def complete(node, assets):
             continue
         if not all(type(n) is int and n > 0 for n in (w, h)):
             return False
-        if asset.pixels < w * h:
+        if asset.width < w or asset.height < h:
             return False
     return True
+
+
+def verified_assets(nodes, item):
+    """Apply the same image and album rules to both permalink paths."""
+    assets = resolve(nodes, item)
+    if len(assets) == 1 and assets[0].video:
+        return assets
+    for node in matching_nodes(nodes, item.code):
+        try:
+            candidate = resolve([node], item)
+        except MediaError:
+            continue
+        if candidate == assets and complete(node, candidate):
+            return assets
+    raise MediaError("INCOMPLETE_CAROUSEL" if len(assets) > 1 else "IMAGE_PREVIEW_ONLY")
 
 
 class Grid:
@@ -178,11 +193,29 @@ class Grid:
         self.segmented = set()
         self.stats = Counter(inline=0, responses=0, parsed=0, payloads=0)
 
+    def expiry(self, item):
+        entry = self.assets.get(item.code)
+        return entry[1] + SOURCE_TTL if entry else float("inf")
+
+    def schedule(self, items, interval_ms):
+        """Keep discovery order unless pacing alone puts cached sources at risk."""
+        now = monotonic()
+        ready = [item for item in items if item.code not in self.restricted and self.get(item)]
+        risk = sum(self.expiry(item) <= now + index * interval_ms / 1000
+                   for index, item in enumerate(ready, 1))
+        if risk and not any(i.code in self.restricted for i in items):
+            # Never move an item across a known access restriction.
+            order = {item: self.expiry(item) for item in ready}
+            items = sorted(items, key=lambda i: order.get(i, float("inf")))
+        return items, risk
+
     def summary(self, items):
         codes = {item.code for item in items}
         ready = sum(bool(self.get(item)) for item in items if item.code not in self.restricted)
         return {**self.stats, "items": len(codes), "matched": len(self.matched & codes),
-                "ready": ready}
+                "ready": ready,
+                "expired": sum(i.code in self.assets and self.expiry(i) < monotonic()
+                               for i in items)}
 
     def capture(self, payload):
         self.stats["payloads"] += 1
@@ -312,7 +345,7 @@ def collect_grid(session, name):
     grid = session.grid = Grid(name)
     session.page.on("requestfinished", grid.finished)
     try:
-        yield
+        yield grid
     finally:
         session.page.remove_listener("requestfinished", grid.finished)
         grid.release_document()
@@ -357,7 +390,7 @@ def lookup(session, item):
         doc.close()
         metadata = doc.reel_metadata() if item.reel else []
         try:
-            assets = resolve(doc.nodes + metadata, item)
+            assets = verified_assets(doc.nodes + metadata, item)
         except MediaError as exc:
             if str(exc) == "NO_VIDEO_SOURCE":
                 reason = ("NO_MATCHING_NODE" if not doc.nodes else
@@ -366,10 +399,6 @@ def lookup(session, item):
                                                 for n in doc.nodes) else "NO_DIRECT_VIDEO")
                 print(f"VideoLookup={reason} Matches={len(doc.nodes)}", flush=True)
             raise
-        if len(assets) == 1 and not assets[0].video and not any(
-                node.get("media_type") == 1 or node.get("__typename") == "GraphImage"
-                or node.get("is_video") is False for node in doc.nodes):
-            raise MediaError("NO_MEDIA")
         return assets
     finally:
         response.dispose()

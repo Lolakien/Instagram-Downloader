@@ -27,6 +27,8 @@ class Asset:
     url: str = field(repr=False)
     video: bool
     pixels: int = 0
+    width: int = 0
+    height: int = 0
 
 
 def direct_url(url: object) -> bool:
@@ -108,7 +110,7 @@ def _asset(node: dict, video: bool) -> Asset | None:
             if direct_url(url):
                 width = _size(option.get("width") or option.get("config_width"))
                 height = _size(option.get("height") or option.get("config_height"))
-                available.append(Asset(url, video, width * height))
+                available.append(Asset(url, video, width * height, width, height))
     if direct_url(fallback):
         available.append(Asset(fallback, video))
     return max(available, key=lambda x: x.pixels, default=None)

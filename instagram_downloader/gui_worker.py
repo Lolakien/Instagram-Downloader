@@ -7,7 +7,7 @@ from threading import Event, Thread
 
 from playwright.sync_api import Error
 
-from . import storage
+from . import catalog, storage
 from .access import STOP, Session, browser_session, state
 from .direct import DEFAULT_LOOKUPS, collect_grid
 from .discovery import Scan, scan_and_report
@@ -91,16 +91,26 @@ class Worker(Thread):
         if not scan.sources:
             return None
         pending = {}
-        for item in select(scan, DownloadOptions()):
+        self.known, self.already = len(scan.sources), 0
+        expected = catalog.expectations(history.db)
+        cap = 1 if job.browser_one else job.limit
+        for index, item in enumerate(select(scan, DownloadOptions()), 1):
+            if index % 100 == 0:
+                self.notify("checking", index, self.known)
             self.checkpoint()
             try:
-                if storage.already_saved(job.name, item, job.root):
+                if storage.already_saved(job.name, item, job.root, db=history.db,
+                                         expected=expected.get(item.code, 1)):
+                    self.already += 1
                     continue
             except MediaError:
                 # A managed, damaged album can be repaired during transfer.
                 pass
             pending[item.code] = scan.sources[item.code]
-        self.notify("restored", len(scan.sources) - len(pending))
+            if cap and not job.sample and len(pending) >= cap:
+                break
+        self.notify("known", self.known)
+        self.notify("restored", self.already)
         return replace(scan, sources=pending)
 
     def execute(self, session: Session, job: Job) -> int:
@@ -140,7 +150,8 @@ class Worker(Thread):
                 return 0
         options = DownloadOptions(scan, job.limit, job.sample, job.root, repair=job.resume,
                                   lookups=job.lookups, browser_one=job.resume and job.browser_one,
-                                  quick=job.quick)
+                                  quick=job.quick, already=self.already if job.resume else 0,
+                                  known=self.known if job.resume else None)
         return download_profiles(session, [job.name], options)
 
     def _hold(self, session, reason):
