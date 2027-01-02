@@ -1,4 +1,5 @@
 """Offline migration of verified IG_<code> folders. Preview unless --apply is given."""
+
 import argparse
 import json
 import os
@@ -22,10 +23,15 @@ def _plan(base, item, legacy, db):
     if catalog.exists(other) and catalog.exists(other / legacy.name):
         catalog.conflict()
     intent = None
-    if db is not None and db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='migration_intent'").fetchone():
-        intent = db.execute("SELECT manifest FROM migration_intent WHERE code=? AND reel=?",
-                            (item.code, int(item.reel))).fetchone()
+    if (
+        db is not None
+        and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='migration_intent'"
+        ).fetchone()
+    ):
+        intent = db.execute(
+            "SELECT manifest FROM migration_intent WHERE code=? AND reel=?", (item.code, int(item.reel))
+        ).fetchone()
     owns_copy = intent == (_manifest(entries),)
     directory = legacy.parent
     storage._check_targets(directory, item, {e.name for e in entries})
@@ -57,8 +63,10 @@ def migrate_one(base, item, legacy, *, apply):
 
     with catalog.database(base, write=True) as db:
         entries, _ = _plan(base, item, legacy, db)
-        db.execute("INSERT OR REPLACE INTO migration_intent VALUES(?,?,?)",
-                   (item.code, int(item.reel), _manifest(entries)))
+        db.execute(
+            "INSERT OR REPLACE INTO migration_intent VALUES(?,?,?)",
+            (item.code, int(item.reel), _manifest(entries)),
+        )
     created = []
     try:
         with catalog.database(base, write=True) as db:
@@ -106,8 +114,11 @@ def main(argv=None):
         parser.error("Không tìm thấy Save location.")
     if args.profile is not None and not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", args.profile):
         parser.error("Username không hợp lệ.")
-    bases = ([root / f"Profile_{args.profile}"] if args.profile else
-             sorted(p for p in root.glob("Profile_*") if re.fullmatch(r"Profile_[A-Za-z0-9_.]{1,30}", p.name)))
+    bases = (
+        [root / f"Profile_{args.profile}"]
+        if args.profile
+        else sorted(p for p in root.glob("Profile_*") if re.fullmatch(r"Profile_[A-Za-z0-9_.]{1,30}", p.name))
+    )
     if not bases or (args.profile and not bases[0].is_dir()):
         parser.error("Không tìm thấy Profile trong Save location.")
     count = files = held = 0
@@ -122,8 +133,11 @@ def main(argv=None):
                     continue
                 if not directory.is_dir():
                     catalog.conflict()
-                candidates = sorted(p for p in directory.iterdir() if p.name.startswith("IG_")
-                                    and (p.is_dir() or p.is_symlink()))
+                candidates = sorted(
+                    p
+                    for p in directory.iterdir()
+                    if p.name.startswith("IG_") and (p.is_dir() or p.is_symlink())
+                )
             except (OSError, MediaError):
                 print(f"Held={directory} Reason=UNSAFE_OR_UNREADABLE")
                 held += 1

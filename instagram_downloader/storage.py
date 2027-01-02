@@ -1,4 +1,5 @@
 """Save a post only when every file has been received and checked."""
+
 import hashlib
 import json
 import re
@@ -104,16 +105,23 @@ def _receive(asset: Asset, target: Path, poll: Callable[[], None] | None = None)
         raise MediaError("INVALID_SOURCE")
     digest = hashlib.sha256()
     try:
-        with httpx.stream("GET", asset.url, headers={"Accept-Encoding": "identity"},
-                          timeout=45, follow_redirects=False) as response:
+        with httpx.stream(
+            "GET", asset.url, headers={"Accept-Encoding": "identity"}, timeout=45, follow_redirects=False
+        ) as response:
             if response.status_code in (401, 403, 429):
                 raise MediaError({401: "SIGNED_OUT", 403: "DENIED", 429: "LIMITED"}[response.status_code])
             if response.status_code != 200 or "content-range" in response.headers:
-                raise MediaError("PARTIAL_MEDIA" if response.status_code in (200, 206)
-                                 else f"MEDIA_HTTP_{response.status_code}")
+                raise MediaError(
+                    "PARTIAL_MEDIA"
+                    if response.status_code in (200, 206)
+                    else f"MEDIA_HTTP_{response.status_code}"
+                )
             content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if (content_type not in ("", "application/octet-stream", "binary/octet-stream")
-                    and not content_type.startswith("video/" if asset.video else "image/")):
+            if content_type not in (
+                "",
+                "application/octet-stream",
+                "binary/octet-stream",
+            ) and not content_type.startswith("video/" if asset.video else "image/"):
                 raise MediaError("WRONG_MEDIA_TYPE")
             length = response.headers.get("content-length")
             with target.open("xb") as file:
@@ -163,22 +171,33 @@ def file_at(profile, item, root, index):
     if not 0 <= index < len(entries):
         catalog.conflict()
     entry = entries[index]
-    path = (legacy / entry.legacy_name(index + 1) if legacy else
-            catalog.category(base, stored.reel) / entry.name)
+    path = (
+        legacy / entry.legacy_name(index + 1) if legacy else catalog.category(base, stored.reel) / entry.name
+    )
     if not catalog.exists(path) or not path.is_file():
         catalog.conflict()
     return path
 
 
-def already_saved(profile: str, item: Item, root: Path | None = None, *, expected=None, db=None, video=False,
-                  on_album: Callable[[tuple[str, ...]], None] | None = None) -> bool:
+def already_saved(
+    profile: str,
+    item: Item,
+    root: Path | None = None,
+    *,
+    expected=None,
+    db=None,
+    video=False,
+    on_album: Callable[[tuple[str, ...]], None] | None = None,
+) -> bool:
     base = profile_dir(profile, root)
     if db is None:
         with catalog.database(base) as reader:
             if reader is None:
                 stored, entries, legacy = _current(base, item, None)
             else:
-                return already_saved(profile, item, root, expected=expected, db=reader, video=video, on_album=on_album)
+                return already_saved(
+                    profile, item, root, expected=expected, db=reader, video=video, on_album=on_album
+                )
     else:
         stored, entries, legacy = _current(base, item, db)
         if expected is None:
@@ -187,8 +206,7 @@ def already_saved(profile: str, item: Item, root: Path | None = None, *, expecte
         return False
     if len(entries) < (expected or 1):
         raise MediaError("INCOMPLETE_CAROUSEL")
-    catalog.verify_files(legacy or catalog.category(base, stored.reel), entries,
-                         legacy=legacy is not None)
+    catalog.verify_files(legacy or catalog.category(base, stored.reel), entries, legacy=legacy is not None)
     if len(entries) == 1 and (item.reel or video) and not entries[0].name.endswith(".mp4"):
         raise MediaError("VIDEO_REQUIRED")
     if on_album and len(entries) > 1:
@@ -216,8 +234,11 @@ def repairable(profile, item, root=None):
             stored, entries, legacy = _current(base, item, db)
         if not entries:
             return False
-        _check_targets(catalog.category(base, stored.reel), stored,
-                       set() if legacy else {entry.name for entry in entries})
+        _check_targets(
+            catalog.category(base, stored.reel),
+            stored,
+            set() if legacy else {entry.name for entry in entries},
+        )
         return True
     except (OSError, MediaError):
         return False
@@ -226,8 +247,12 @@ def repairable(profile, item, root=None):
 def recover_publications(base):
     """Recover a committed plan only if all target files are already verified."""
     with catalog.database(base) as db:
-        if db is None or not db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_album'").fetchone():
+        if (
+            db is None
+            or not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_album'"
+            ).fetchone()
+        ):
             return
         if not db.execute("SELECT 1 FROM pending_album LIMIT 1").fetchone():
             return
@@ -262,14 +287,16 @@ def _publish(base, previous, entries, temp):
         if _current(base, stored, db) != previous:
             catalog.conflict()
         _check_targets(directory, stored, set() if legacy else {e.name for e in old})
-        db.execute("INSERT OR REPLACE INTO pending_album VALUES(?,?,?)",
-                   (stored.code, int(stored.reel), manifest))
+        db.execute(
+            "INSERT OR REPLACE INTO pending_album VALUES(?,?,?)", (stored.code, int(stored.reel), manifest)
+        )
     saved = []
     published = []
     try:
         with catalog.database(base, write=True) as db:
-            plan = db.execute("SELECT reel,manifest FROM pending_album WHERE code=?",
-                              (stored.code,)).fetchone()
+            plan = db.execute(
+                "SELECT reel,manifest FROM pending_album WHERE code=?", (stored.code,)
+            ).fetchone()
             if plan != (int(stored.reel), manifest) or _current(base, stored, db) != previous:
                 catalog.conflict()
             _check_targets(directory, stored, set() if legacy else {e.name for e in old})
@@ -313,10 +340,18 @@ def _publish(base, previous, entries, temp):
         raise
 
 
-def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None], *,
-         root: Path | None = None, poll: Callable[[], None] | None = None, repair=False,
-         on_request: Callable[[], None] | None = None,
-         on_file: Callable[[int, str | None], None] | None = None) -> int:
+def save(
+    profile: str,
+    item: Item,
+    assets: list[Asset],
+    check: Callable[[], None],
+    *,
+    root: Path | None = None,
+    poll: Callable[[], None] | None = None,
+    repair=False,
+    on_request: Callable[[], None] | None = None,
+    on_file: Callable[[int, str | None], None] | None = None,
+) -> int:
     if not assets:
         raise MediaError("NO_MEDIA")
     base = profile_dir(profile, root)

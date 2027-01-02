@@ -1,4 +1,5 @@
 """Real SQLite databases and media fixtures, no Instagram or Chromium."""
+
 import hashlib
 import json
 import os
@@ -117,7 +118,10 @@ class FlatStorageTest(unittest.TestCase):
 
     def test_partial_migration_before_commit_is_rolled_back(self):
         legacy = self.legacy(self.post, PNG, MP4)
-        with patch.object(catalog, "record", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with (
+            patch.object(catalog, "record", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
             self.migrate("--apply")
         self.assertTrue((legacy / "01.png").exists())
         self.assertFalse((legacy.parent / "IG_Ab_12-_01.png").exists())
@@ -180,8 +184,10 @@ class FlatStorageTest(unittest.TestCase):
         self.save(self.post, PNG, MP4)
         first = self.base / "Posts/IG_Ab_12-_01.png"
         first.write_bytes(b"old")
-        with patch.object(catalog, "record", side_effect=sqlite3.OperationalError), self.assertRaisesRegex(
-                MediaError, "SAVE_ERROR"):
+        with (
+            patch.object(catalog, "record", side_effect=sqlite3.OperationalError),
+            self.assertRaisesRegex(MediaError, "SAVE_ERROR"),
+        ):
             self.save(self.post, PNG, MP4, repair=True)
         self.assertEqual(first.read_bytes(), b"old")
         self.assertEqual((first.parent / "IG_Ab_12-_02.mp4").read_bytes(), MP4)
@@ -214,7 +220,10 @@ class FlatStorageTest(unittest.TestCase):
         legacy = self.legacy(self.post, PNG)
         target = legacy.parent / "IG_Ab_12-_01.png"
         # Interruption after writing the plan but before publishing.
-        with patch.object(catalog, "place", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with (
+            patch.object(catalog, "place", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
             self.migrate("--apply")
         target.write_bytes(b"unrelated")
         self.assertIn("Held=1", self.migrate(held=True))

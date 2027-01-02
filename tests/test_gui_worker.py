@@ -1,4 +1,5 @@
 """Exercise the real session worker without a network or a desktop."""
+
 import json
 import unittest
 from contextlib import contextmanager
@@ -48,8 +49,12 @@ class WorkerTest(unittest.TestCase):
         self.scan = Scan("sample", reels_tab="COMPLETED")
         self.scan.collect([("p", "abc")], "Posts")
         self.job = Job("sample", self.root / "media", self.scan, lookups=1)
-        self.opened = self.enterContext(patch("instagram_downloader.download.open_item",
-            return_value=[Asset("https://img.cdninstagram.com/abc", False)]))
+        self.opened = self.enterContext(
+            patch(
+                "instagram_downloader.download.open_item",
+                return_value=[Asset("https://img.cdninstagram.com/abc", False)],
+            )
+        )
         self.enterContext(patch("instagram_downloader.download.check_access"))
         self.http = self.enterContext(patch("instagram_downloader.storage.httpx.stream"))
 
@@ -79,8 +84,10 @@ class WorkerTest(unittest.TestCase):
         return path
 
     def test_album_events_are_ordered_and_skips_use_verified_filenames(self):
-        self.opened.return_value = [Asset("https://img.cdninstagram.com/one", False),
-                                    Asset("https://video.fbcdn.net/two", True)]
+        self.opened.return_value = [
+            Asset("https://img.cdninstagram.com/one", False),
+            Asset("https://video.fbcdn.net/two", True),
+        ]
         self.http.side_effect = [media_response(PNG), media_response(MP4)]
         self.worker.submit(self.job)
         self.worker.start()
@@ -97,22 +104,22 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.http.call_count, 2)
 
     def test_quick_test_keeps_only_selected_ids_for_resume(self):
-        session = Session(self.page,notify=self.worker.notify)
+        session = Session(self.page, notify=self.worker.notify)
         session.visit = Mock(return_value="GRID_VISIBLE")
-        session.sample = Mock(return_value=("GRID_VISIBLE",{"links":[("p", x) for x in "abcd"]}))
-        self.assertEqual(self.worker.execute(session,Job("sample",self.root,quick=True)),1)
+        session.sample = Mock(return_value=("GRID_VISIBLE", {"links": [("p", x) for x in "abcd"]}))
+        self.assertEqual(self.worker.execute(session, Job("sample", self.root, quick=True)), 1)
         self.assertFalse((self.root / "scans").exists())
-        self.assertEqual(self.worker.execute(session,Job("sample",self.root,resume=True)),1)
-        self.assertEqual(self.worker.known,3)
-        self.assertEqual(self.worker.reason,"NO_USABLE_SOURCE")
+        self.assertEqual(self.worker.execute(session, Job("sample", self.root, resume=True)), 1)
+        self.assertEqual(self.worker.known, 3)
+        self.assertEqual(self.worker.reason, "NO_USABLE_SOURCE")
         self.http.assert_not_called()
 
     def test_reel_never_commits_a_single_photo(self):
         self.scan.sources.clear()
-        self.scan.collect([("reel","abc")],"Reels")
-        session=Session(self.page,notify=self.worker.notify)
-        self.assertEqual(self.worker.execute(session,self.job),1)
-        self.assertEqual(self.wait_for("result"),(0,"DEFERRED",0))
+        self.scan.collect([("reel", "abc")], "Reels")
+        session = Session(self.page, notify=self.worker.notify)
+        self.assertEqual(self.worker.execute(session, self.job), 1)
+        self.assertEqual(self.wait_for("result"), (0, "DEFERRED", 0))
         self.http.assert_not_called()
 
     def test_resume_after_restart_skips_saved_before_limit(self):
@@ -120,7 +127,12 @@ class WorkerTest(unittest.TestCase):
         self.scan.collect([("reel", "reel2"), ("reel", "reel3")], "Reels")
         self.history(self.scan)
         self.history(self.scan, "CANCELLED")
-        self.assertEqual(self.worker.execute(Session(self.page), Job("sample", self.job.root, self.scan, limit=1, lookups=1)), 0)
+        self.assertEqual(
+            self.worker.execute(
+                Session(self.page), Job("sample", self.job.root, self.scan, limit=1, lookups=1)
+            ),
+            0,
+        )
         self.opened.reset_mock()
         self.opened.return_value = [Asset("https://video.fbcdn.net/reel2", True)]
         self.http.return_value = media_response(MP4)
@@ -159,8 +171,9 @@ class WorkerTest(unittest.TestCase):
         with profile_history(self.root, "sample", self.worker.checkpoint) as history:
             history.add([("reel", "both"), ("reel", "new")], "Reels")
             items = history.restore().report("COMPLETED")["items"]
-            self.assertEqual([(i["code"], i["type"]) for i in items],
-                             [("old", "Post"), ("both", "Reel"), ("new", "Reel")])
+            self.assertEqual(
+                [(i["code"], i["type"]) for i in items], [("old", "Post"), ("both", "Reel"), ("new", "Reel")]
+            )
         for root, name in [(self.root, "other"), (self.root / "elsewhere", "sample")]:
             with profile_history(root, name, self.worker.checkpoint) as history:
                 self.assertFalse(history.restore().sources)
@@ -169,8 +182,11 @@ class WorkerTest(unittest.TestCase):
         self.scan.collect([("reel", "next")], "Reels")
         self.history(self.scan)
         self.http.return_value = media_response(PNG)
-        self.opened.side_effect = [MediaError("INVALID_IMAGE"), [Asset("https://img.cdninstagram.com/abc", False)],
-                                   [Asset("https://video.fbcdn.net/next", True)]]
+        self.opened.side_effect = [
+            MediaError("INVALID_IMAGE"),
+            [Asset("https://img.cdninstagram.com/abc", False)],
+            [Asset("https://video.fbcdn.net/next", True)],
+        ]
         self.worker.submit(Job("sample", self.root, resume=True, limit=1, lookups=1))
         self.worker.start()
         self.assertEqual(self.wait_for("result"), (0, "INVALID_IMAGE", 0))
@@ -198,8 +214,9 @@ class WorkerTest(unittest.TestCase):
         self.worker.submit(job)
         self.assertEqual(self.wait_for("done"), (0, None))
         self.assertEqual(photo.read_bytes(), PNG)
-        self.assertTrue(any(p.read_bytes() == b"damaged"
-                            for p in album.parent.glob(".backup-*/IG_abc_01.png")))
+        self.assertTrue(
+            any(p.read_bytes() == b"damaged" for p in album.parent.glob(".backup-*/IG_abc_01.png"))
+        )
         photo.write_bytes(b"keep")
         (album / "IG_abc_02.png").write_text("private")
         self.worker.submit(job)
@@ -304,6 +321,7 @@ class WorkerTest(unittest.TestCase):
         def stop_now(*args, **kwargs):
             self.worker.stop()
             return media_response(PNG)
+
         self.http.side_effect = stop_now
         self.worker.submit(self.job)
         self.worker.start()
@@ -332,12 +350,21 @@ class WorkerTest(unittest.TestCase):
     def test_stop_scan_keeps_browser_and_writes_partial_report(self):
         self.visits.side_effect = ["SIGNED_IN", "GRID_VISIBLE"]
         self.page.url = ORIGIN + "/sample/"
+
         def frame(script, arg):
             if isinstance(arg, dict):
                 self.worker.stop()
-                return dict(auth=True, media=True, bottom=True, busy=False, top=0,
-                            links=[("p", "found")], reelsTab=False)
+                return dict(
+                    auth=True,
+                    media=True,
+                    bottom=True,
+                    busy=False,
+                    top=0,
+                    links=[("p", "found")],
+                    reelsTab=False,
+                )
             return []
+
         self.page.evaluate.side_effect = frame
         self.worker.submit(Job("sample", self.root, scan_only=True))
         self.worker.start()
@@ -362,8 +389,9 @@ class WorkerTest(unittest.TestCase):
     def test_scan_only_no_download(self):
         self.visits.side_effect = ["SIGNED_IN", "GRID_VISIBLE"]
         self.page.url = ORIGIN + "/sample/"
-        self.page.evaluate.return_value = dict(auth=True, media=True, bottom=True, busy=False,
-                                               links=[("p", "demo")], top=0, reelsTab=False)
+        self.page.evaluate.return_value = dict(
+            auth=True, media=True, bottom=True, busy=False, links=[("p", "demo")], top=0, reelsTab=False
+        )
         self.worker.submit(Job("sample", self.root, scan_only=True))
         self.worker.start()
         self.assertEqual(self.wait_for("scanning"), ("Posts", 0, 1))

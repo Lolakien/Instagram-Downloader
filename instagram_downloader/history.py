@@ -1,4 +1,5 @@
 """Durable discovery order for a single profile and output location."""
+
 import re
 import sqlite3
 from contextlib import closing, contextmanager
@@ -24,8 +25,7 @@ class History:
             add_items(self.db, rows)
 
     def remember(self, expected, sources):
-        changes = [(k, n) for k, n in expected.items()
-                   if k in sources and n > self.counts.get(k, 0)]
+        changes = [(k, n) for k, n in expected.items() if k in sources and n > self.counts.get(k, 0)]
         if changes:
             with self.db:
                 remember(self.db, changes)
@@ -53,8 +53,13 @@ class History:
             except InputError:
                 continue
             if scan.name == self.name:
-                self.add([("reel" if item["type"] == "Reel" else "p", item["code"])
-                          for item in scan.report("COMPLETED")["items"]], "Posts")
+                self.add(
+                    [
+                        ("reel" if item["type"] == "Reel" else "p", item["code"])
+                        for item in scan.report("COMPLETED")["items"]
+                    ],
+                    "Posts",
+                )
 
 
 @contextmanager

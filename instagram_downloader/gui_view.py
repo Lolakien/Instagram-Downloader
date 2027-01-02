@@ -1,4 +1,5 @@
 """Presentation and a virtualized result list for the desktop window."""
+
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
@@ -25,8 +26,10 @@ LOGO = """<defs><linearGradient id="g" x1="0%" y1="0%" x2="90%" y2="90%">
 
 def icon(name, color="#c3c5d8", size=18):
     body = LOGO if name == "logo" else ICONS[name]
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="{color}" '
-           f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">{body}</svg>')
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="{color}" '
+        f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">{body}</svg>'
+    )
     pix = QPixmap(size * 2, size * 2)
     pix.fill(Qt.transparent)
     painter = QPainter(pix)
@@ -96,12 +99,28 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 QToolTip { background:#272b39; color:#eff0ff; border:1px solid #484a60; padding:5px; }
 """
 
-LABELS = {"STAGED": "Verified", "UNSAVED": "Not saved", "UNPROCESSED": "Not started",
-          "WAITING": "Pending", "ACTIVE": "Downloading", "SCANNED": "Scanned",
-          "SAVED": "Completed", "SKIPPED": "Skipped", "STOPPED": "Stopped"}
-COLORS = {"STAGED": "#95bfff", "UNSAVED": "#efc77d", "UNPROCESSED": "#a9adc0",
-          "WAITING": "#bcc0d0", "ACTIVE": "#c8abff", "SCANNED": "#95bfff",
-          "SAVED": "#58dfb4", "SKIPPED": "#efc77d", "STOPPED": "#a9adc0"}
+LABELS = {
+    "STAGED": "Verified",
+    "UNSAVED": "Not saved",
+    "UNPROCESSED": "Not started",
+    "WAITING": "Pending",
+    "ACTIVE": "Downloading",
+    "SCANNED": "Scanned",
+    "SAVED": "Completed",
+    "SKIPPED": "Skipped",
+    "STOPPED": "Stopped",
+}
+COLORS = {
+    "STAGED": "#95bfff",
+    "UNSAVED": "#efc77d",
+    "UNPROCESSED": "#a9adc0",
+    "WAITING": "#bcc0d0",
+    "ACTIVE": "#c8abff",
+    "SCANNED": "#95bfff",
+    "SAVED": "#58dfb4",
+    "SKIPPED": "#efc77d",
+    "STOPPED": "#a9adc0",
+}
 
 
 class Selector(QComboBox):
@@ -232,8 +251,13 @@ class Results(QAbstractItemModel):
 
 class MediaRow(QStyledItemDelegate):
     """Draw only visible items, keeping the queue independent of media/network access."""
-    palettes = (("#5f51a1", "#ae679b"), ("#395c84", "#599b9b"),
-                ("#a45374", "#e29a7d"), ("#42539c", "#8b76bf"))
+
+    palettes = (
+        ("#5f51a1", "#ae679b"),
+        ("#395c84", "#599b9b"),
+        ("#a45374", "#e29a7d"),
+        ("#42539c", "#8b76bf"),
+    )
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -263,13 +287,20 @@ class MediaRow(QStyledItemDelegate):
         if index.column() == 0 and child:
             x, y = rect.x() + 39, rect.center().y()
             painter.setPen(QColor("#53516a"))
-            painter.drawLine(x, rect.top(), x, y if index.row() + 1 == index.model().rowCount(index.parent())
-                             else rect.bottom())
+            painter.drawLine(
+                x,
+                rect.top(),
+                x,
+                y if index.row() + 1 == index.model().rowCount(index.parent()) else rect.bottom(),
+            )
             painter.drawLine(x, y, x + 10, y)
             line = rect.adjusted(58, 0, -4, 0)
             painter.setPen(QColor("#c4c7da"))
-            painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
-                             painter.fontMetrics().elidedText(text, Qt.ElideMiddle, line.width()))
+            painter.drawText(
+                line,
+                Qt.AlignLeft | Qt.AlignVCenter,
+                painter.fontMetrics().elidedText(text, Qt.ElideMiddle, line.width()),
+            )
         elif index.column() == 0:
             code, kind = index.data(Qt.UserRole + 1)
             self.title(painter, rect, text, code, kind, index.model().hasChildren(index))
@@ -309,8 +340,11 @@ class MediaRow(QStyledItemDelegate):
         font.setWeight(QFont.DemiBold)
         painter.setFont(font)
         painter.setPen(QColor("#f0f1f8"))
-        painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
-                         painter.fontMetrics().elidedText(text, Qt.ElideMiddle, line.width()))
+        painter.drawText(
+            line,
+            Qt.AlignLeft | Qt.AlignVCenter,
+            painter.fontMetrics().elidedText(text, Qt.ElideMiddle, line.width()),
+        )
 
     @staticmethod
     def badge(painter, rect, text, status):

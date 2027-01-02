@@ -1,4 +1,5 @@
 """Resolve the requested post using only the page opened in the signed-in browser."""
+
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -113,8 +114,11 @@ def open_item(session: access.Session, item: Item) -> list[Asset]:
         if not response:
             raise MediaError("NETWORK_ERROR")
         if response.status >= 400:
-            raise MediaError({401: "SIGNED_OUT", 403: "DENIED", 404: "UNAVAILABLE",
-                              429: "LIMITED"}.get(response.status, "NETWORK_ERROR"))
+            raise MediaError(
+                {401: "SIGNED_OUT", 403: "DENIED", 404: "UNAVAILABLE", 429: "LIMITED"}.get(
+                    response.status, "NETWORK_ERROR"
+                )
+            )
         deadline = monotonic() + MEDIA_WAIT
         nodes = []
         inline_seen = set()

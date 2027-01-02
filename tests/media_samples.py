@@ -1,10 +1,13 @@
 """Synthetic 1x1 PNG and a silent gray video. No live network access."""
+
 from base64 import b64decode
 from contextlib import contextmanager
 
 import httpx
 
-PNG = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+PNG = b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
 
 
 @contextmanager
@@ -41,6 +44,7 @@ def sample_png(width, height):
     from io import BytesIO
 
     from PIL import Image
+
     data = BytesIO()
     Image.new("L", (width, height), 128).save(data, format="PNG")
     return data.getvalue()

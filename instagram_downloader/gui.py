@@ -1,4 +1,5 @@
 """Desktop UI. All Playwright work stays on the dedicated session thread."""
+
 import subprocess
 import sys
 from contextlib import chdir, nullcontext
@@ -130,7 +131,11 @@ class Window(QWidget):
         self.setMinimumSize(745, 640)
         available = self.screen().availableGeometry()
         self.resize(min(940, available.width() - 32), min(930, available.height() - 68))
-        self.settings = None if clean_test else (settings if settings is not None else QSettings("InstagramDownloader", "Desktop"))
+        self.settings = (
+            None
+            if clean_test
+            else (settings if settings is not None else QSettings("InstagramDownloader", "Desktop"))
+        )
         self.worker = self.job = self.started = None
         self.last_scan = self.last_run = self.active = None
         self.online = self.busy = self.closing = self.pausing = False
@@ -164,8 +169,12 @@ class Window(QWidget):
         self.footer = self._strip(outer, "footer")
         self.footer.addWidget(label("Instagram Downloader  ·  Posts + Reels", "small"))
         self.footer.addStretch()
-        self.scan_button = button(self.footer, "Scan report", "file", lambda: self.show_report(self.last_scan), "link")
-        self.run_button = button(self.footer, "Download log", "file", lambda: self.show_report(self.last_run), "link")
+        self.scan_button = button(
+            self.footer, "Scan report", "file", lambda: self.show_report(self.last_scan), "link"
+        )
+        self.run_button = button(
+            self.footer, "Download log", "file", lambda: self.show_report(self.last_run), "link"
+        )
         self.url.textChanged.connect(self.changed)
         self.root.textChanged.connect(self.changed)
         self.scope.currentIndexChanged.connect(self.changed)
@@ -201,7 +210,9 @@ class Window(QWidget):
         dest = field_row(fields, self.save_label, 2)
         self.root = entry(dest, "Save location")
         default_root = str(Path("downloads").absolute())
-        self.root.setText(default_root if self.clean_test else self.settings.value("root", default_root, type=str))
+        self.root.setText(
+            default_root if self.clean_test else self.settings.value("root", default_root, type=str)
+        )
         self.root.setReadOnly(self.clean_test)
         self.browse = button(dest, "", "folder", self.browse_root, "browse")
         self.browse.setAccessibleName("Choose save location")
@@ -263,8 +274,12 @@ class Window(QWidget):
         layout = line(self.body, 12)
         self.cards = []
         self.counters = {}
-        for i, name, color in ((0, "Discovered", "#f4f2fc"), (2, "Downloaded", "#5ddeba"),
-                               (3, "Skipped", "#ffbc69"), (4, "Failed", "#ff809b")):
+        for i, name, color in (
+            (0, "Discovered", "#f4f2fc"),
+            (2, "Downloaded", "#5ddeba"),
+            (3, "Skipped", "#ffbc69"),
+            (4, "Failed", "#ff809b"),
+        ):
             card = panel(layout, 1)
             self.cards.append(card)
             title = label(name)
@@ -302,8 +317,14 @@ class Window(QWidget):
         self.filter.setAccessibleName("Filter items")
         self.filter.setExpanding(False)
         self.filter.setDrawBase(False)
-        for name, status in (("All", ""), ("Downloading", "ACTIVE"), ("Pending", "WAITING"),
-                             ("Completed", "SAVED"), ("Skipped", "SKIPPED"), ("Failed", "ERROR")):
+        for name, status in (
+            ("All", ""),
+            ("Downloading", "ACTIVE"),
+            ("Pending", "WAITING"),
+            ("Completed", "SAVED"),
+            ("Skipped", "SKIPPED"),
+            ("Failed", "ERROR"),
+        ):
             self.filter.setTabData(self.filter.addTab(name), status)
         self.filter.currentChanged.connect(self.filter_rows)
         listing.addWidget(self.filter)
@@ -404,17 +425,26 @@ class Window(QWidget):
         try:
             name = username(self.url.text())
         except InputError:
-            raise InputError("Enter a valid Instagram profile URL." if self.url.text().strip()
-                             else "Enter a profile URL to detect the folder name.") from None
+            raise InputError(
+                "Enter a valid Instagram profile URL."
+                if self.url.text().strip()
+                else "Enter a profile URL to detect the folder name."
+            ) from None
         root = Path(self.root.text().strip())
         if not root.is_absolute():
             raise InputError("Choose an absolute path for the save location.")
         quick = self.mode == FULL and self.scope.currentIndex() == MODE_OPTION
-        return Job(name, root, resume=self.mode == RESUME, scan_only=self.mode == SCAN,
-                   sample=self.scope.currentIndex() == SAMPLE, lookups=0 if quick else self.lookups.value(),
-                   quick=quick,
-                   browser_one=self.mode == RESUME and self.scope.currentIndex() == MODE_OPTION,
-                   limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None)
+        return Job(
+            name,
+            root,
+            resume=self.mode == RESUME,
+            scan_only=self.mode == SCAN,
+            sample=self.scope.currentIndex() == SAMPLE,
+            lookups=0 if quick else self.lookups.value(),
+            quick=quick,
+            browser_one=self.mode == RESUME and self.scope.currentIndex() == MODE_OPTION,
+            limit=self.limit.value() if self.scope.currentIndex() == LIMIT else None,
+        )
 
     def changed(self):
         if self.busy:
@@ -461,14 +491,29 @@ class Window(QWidget):
         cancelling = self.worker and self.worker.cancelled.is_set()
         blocked = self.worker and self.worker.blocked.is_set()
         locked = self.busy or bool(stopping or blocked) or bool(self.worker and not self.online)
-        for widget in [self.url, self.root, self.paste, self.browse, self.quantity, self.lookups, *self.modes.buttons()]:
+        for widget in [
+            self.url,
+            self.root,
+            self.paste,
+            self.browse,
+            self.quantity,
+            self.lookups,
+            *self.modes.buttons(),
+        ]:
             widget.setEnabled(not locked)
         if self.clean_test:
             self.browse.setEnabled(False)
         self.login.setEnabled(not stopping)
         self.login.setText("Log out" if self.worker else "Log in")
-        self.session.setText("Check access" if blocked else "Logged in" if self.online else
-                             "Signing in…" if self.worker else "Logged out")
+        self.session.setText(
+            "Check access"
+            if blocked
+            else "Logged in"
+            if self.online
+            else "Signing in…"
+            if self.worker
+            else "Logged out"
+        )
         self.dot.setStyleSheet("color:#58dfb4" if self.online else "color:#efbc70")
         self.start.setEnabled(not locked and self.job is not None)
         self.start.setVisible(not self.busy)
@@ -539,8 +584,12 @@ class Window(QWidget):
         self.refresh()
 
     def show_report(self, path):
-        if (not path or path.suffix.lower() != ".json" or not path.is_file()
-                or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.absolute())))):
+        if (
+            not path
+            or path.suffix.lower() != ".json"
+            or not path.is_file()
+            or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.absolute())))
+        ):
             self.notice = "Cannot open report."
         else:
             self.notice = ""
@@ -561,8 +610,11 @@ class Window(QWidget):
             self.connect_browser()
 
     def start_job(self):
-        if self.busy or not self.job or (self.worker and (self.worker.stopping.is_set()
-                                                       or self.worker.blocked.is_set())):
+        if (
+            self.busy
+            or not self.job
+            or (self.worker and (self.worker.stopping.is_set() or self.worker.blocked.is_set()))
+        ):
             return
         self.reset()
         self.busy = True
@@ -697,8 +749,10 @@ class Window(QWidget):
             self.status.setText("Resuming…")
         elif key == "requests":
             stats, deferred = args
-            self.request_summary = (f"Browser {stats['browser']}  ·  Lookups {stats['lookups']}"
-                                    f"  ·  Reused {stats['reused']}  ·  Media {stats['media']}")
+            self.request_summary = (
+                f"Browser {stats['browser']}  ·  Lookups {stats['lookups']}"
+                f"  ·  Reused {stats['reused']}  ·  Media {stats['media']}"
+            )
             if deferred:
                 self.request_summary += f"  ·  Pending {deferred}"
         elif key == "run_report":
@@ -710,9 +764,15 @@ class Window(QWidget):
                 self.finish(HELP.get(reason, reason or "Some downloads failed. Select Failed for details."))
             else:
                 self.scan_complete = self.mode == SCAN
-                self.finish("Reels tab not confirmed" if self.scan_note else
-                            "Scan complete" if self.scan_complete else "All items already saved"
-                            if self.restored and not self.stats[1] else "Completed")
+                self.finish(
+                    "Reels tab not confirmed"
+                    if self.scan_note
+                    else "Scan complete"
+                    if self.scan_complete
+                    else "All items already saved"
+                    if self.restored and not self.stats[1]
+                    else "Completed"
+                )
         elif key == "blocked":
             self.online = False
             reason = args[0]
@@ -755,15 +815,22 @@ class Window(QWidget):
         hours, seconds = divmod(self.elapsed, 3600)
         self.timer_text.setText(f"{hours:02d}:{seconds // 60:02d}:{seconds % 60:02d}")
         if selected:
-            self.progress.setText(f"{number(n)} / {number(selected)} items   ·   {number(self.files)} file"
-                                  + ("" if self.files == 1 else "s"))
+            self.progress.setText(
+                f"{number(n)} / {number(selected)} items   ·   {number(self.files)} file"
+                + ("" if self.files == 1 else "s")
+            )
         else:
             self.progress.setText(f"{number(found)} items discovered")
         count = self.proxy.rowCount()
         summary = f"Showing {number(count)} item" + ("" if count == 1 else "s")
         if self.restored:
             summary += f"   ·   {number(self.restored)} already saved"
-        details = [self.request_summary or summary, self.source_summary, self.remaining_summary, self.scan_note]
+        details = [
+            self.request_summary or summary,
+            self.source_summary,
+            self.remaining_summary,
+            self.scan_note,
+        ]
         if self.restored and self.request_summary:
             details.append(f"Already saved {number(self.restored)}")
         self.hint.setText(self.notice or " · ".join(x for x in details if x))
@@ -786,13 +853,18 @@ class Window(QWidget):
                 note = "Opens the first pending item only. The page may send multiple requests."
             elif self.mode == RESUME:
                 title = "Resume downloads"
-                note = ("No extra lookups. Only media cached in this session can download."
-                        if self.lookups.value() == 0 else "Use the same profile URL and save location.")
+                note = (
+                    "No extra lookups. Only media cached in this session can download."
+                    if self.lookups.value() == 0
+                    else "Use the same profile URL and save location."
+                )
             elif self.job:
                 title = f"@{self.job.name}"
-                note = ("Scan posts and reels. Download only sources found during this scan."
-                        if self.mode == FULL and self.lookups.value() == 0
-                        else f'Click {self.start.text()} to scan both posts and reels.')
+                note = (
+                    "Scan posts and reels. Download only sources found during this scan."
+                    if self.mode == FULL and self.lookups.value() == 0
+                    else f"Click {self.start.text()} to scan both posts and reels."
+                )
             else:
                 title, note = "No items yet", "Paste an Instagram profile URL to scan posts and reels."
             self.empty_title.setText(title)

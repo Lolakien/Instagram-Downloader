@@ -41,9 +41,7 @@ class Instagram(unittest.TestCase):
         self.page.url = self.item.url
         self.page.goto.return_value = Mock(status=200)
         self.page.evaluate.side_effect = lambda s, arg: (
-            [json.dumps(dict(self.pic, code="foo"))]
-            if s == permalink.INLINE
-            else {"auth": True}
+            [json.dumps(dict(self.pic, code="foo"))] if s == permalink.INLINE else {"auth": True}
         )
         with patch.object(permalink, "MEDIA_WAIT", 0.05):
             self.batch(browser_one=True)
@@ -58,9 +56,7 @@ class Instagram(unittest.TestCase):
         self.assertIsNone(self.grid.get(self.item))
         res = self.page.context.request.get.return_value
         res.status, res.headers = 200, {"content-type": "text/html"}
-        res.text.return_value = (
-            '<script type="application/json">' + json.dumps(node) + "</script>"
-        )
+        res.text.return_value = '<script type="application/json">' + json.dumps(node) + "</script>"
         self.batch(lookups=1)
         self.assertFalse(
             storage.already_saved("demo", self.item, self.output),
@@ -72,9 +68,7 @@ class Instagram(unittest.TestCase):
         error = MediaError("INVALID_IMAGE")
         with patch.object(download, "_one", side_effect=[error, 0, error, 0, error, 1]) as one:
             self.batch()
-            self.assertEqual(
-                one.call_count, 6, "Two skips between failures still triggered stop"
-            )
+            self.assertEqual(one.call_count, 6, "Two skips between failures still triggered stop")
 
     def test_IG05_early_save_then_album(self):
         self.grid.capture(
@@ -83,9 +77,7 @@ class Instagram(unittest.TestCase):
                 code="foo",
                 original_width=1,
                 original_height=1,
-                image_versions2={
-                    "candidates": [dict(width=1, height=1, url=self.pic["display_url"])]
-                },
+                image_versions2={"candidates": [dict(width=1, height=1, url=self.pic["display_url"])]},
             )
         )
         self.assertEqual(self.batch(), 0)
@@ -95,16 +87,12 @@ class Instagram(unittest.TestCase):
                 original_width=1,
                 original_height=1,
                 image_versions2={
-                    "candidates": [
-                        dict(width=1, height=1, url=f"https://img.cdninstagram.com/item{i}.png")
-                    ]
+                    "candidates": [dict(width=1, height=1, url=f"https://img.cdninstagram.com/item{i}.png")]
                 },
             )
             for i in range(3)
         ]
-        self.grid.capture(
-            dict(code="foo", media_type=8, carousel_media_count=3, carousel_media=children)
-        )
+        self.grid.capture(dict(code="foo", media_type=8, carousel_media_count=3, carousel_media=children))
         self.assertEqual(len(self.grid.get(self.item)), 3)
         result = self.batch()
         self.assertTrue(
@@ -119,9 +107,7 @@ class Instagram(unittest.TestCase):
                 code="foo",
                 original_width=1080,
                 original_height=1080,
-                image_versions2={
-                    "candidates": [dict(width=1080, height=1080, url=self.pic["display_url"])]
-                },
+                image_versions2={"candidates": [dict(width=1080, height=1080, url=self.pic["display_url"])]},
             )
         )
         self.batch()
@@ -161,13 +147,9 @@ class Instagram(unittest.TestCase):
 
     def test_expiring_assets_are_prioritized_only_under_pressure(self):
         with patch.object(direct, "monotonic", return_value=0):
-            self.grid.capture(
-                dict(code="early", video_url="https://img.cdninstagram.com/early.mp4")
-            )
+            self.grid.capture(dict(code="early", video_url="https://img.cdninstagram.com/early.mp4"))
         with patch.object(direct, "monotonic", return_value=50):
-            self.grid.capture(
-                dict(code="late", video_url="https://img.cdninstagram.com/late.mp4")
-            )
+            self.grid.capture(dict(code="late", video_url="https://img.cdninstagram.com/late.mp4"))
             items = [Item("late", True), Item("early", True)]
             self.assertEqual(self.grid.schedule(items, 1000), (items, 0))
         with patch.object(direct, "monotonic", return_value=direct.SOURCE_TTL - 1.5):
@@ -183,9 +165,7 @@ class Instagram(unittest.TestCase):
         with profile_history(self.output, "demo", lambda: None) as history:
             history.add([("p", str(i)) for i in range(2500)], "Posts")
             with patch.object(storage, "already_saved", return_value=False) as check:
-                result = Worker().resume_scan(
-                    Job("demo", self.output, resume=True, limit=1), history
-                )
+                result = Worker().resume_scan(Job("demo", self.output, resume=True, limit=1), history)
             self.assertEqual(list(result.sources), ["0"])
             self.assertEqual(check.call_count, 1)
 

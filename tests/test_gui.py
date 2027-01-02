@@ -1,4 +1,5 @@
 """Offscreen desktop interactions, including a 1,591-item profile."""
+
 import json
 import os
 import unittest
@@ -70,6 +71,7 @@ class DesktopTest(unittest.TestCase):
         from instagram_downloader import discovery, download
         from instagram_downloader.gui import new_test_directory
         from instagram_downloader.history import profile_history
+
         with chdir(self.root):
             previous = Path("downloads") / "Profile_sample"
             previous.mkdir(parents=True)
@@ -218,8 +220,10 @@ class DesktopTest(unittest.TestCase):
                 w.receive("result", (0, reason, 0))
                 self.select_tab("ERROR")
             parent = w.proxy.index(0, 0)
-            self.assertEqual([w.proxy.index(i, 3, parent).data() for i in range(3)],
-                             ["Not saved", "Stopped" if reason == "STOPPED" else reason, "Not started"])
+            self.assertEqual(
+                [w.proxy.index(i, 3, parent).data() for i in range(3)],
+                ["Not saved", "Stopped" if reason == "STOPPED" else reason, "Not started"],
+            )
             self.assertEqual((w.stats[2], w.files), (0, 0))
             w.reset()
 

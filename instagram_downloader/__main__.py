@@ -13,17 +13,27 @@ def main(argv=None) -> int:
     mode.add_argument("--resume-reels", type=Path, metavar="REPORT", help="Quét riêng Reels từ báo cáo JSON")
     mode.add_argument("--validate-only", action="store_true", help="Chỉ kiểm tra URL ngoại tuyến")
     mode.add_argument("--download", action="store_true", help="Quét và tải tuần tự toàn bộ Profile")
-    parser.add_argument("--from-report", type=Path, metavar="REPORT", help="Dùng báo cáo hoàn tất, bỏ qua quét")
+    parser.add_argument(
+        "--from-report", type=Path, metavar="REPORT", help="Dùng báo cáo hoàn tất, bỏ qua quét"
+    )
     parser.add_argument("--max-scrolls", type=int, help="Giới hạn số lần cuộn mỗi Profile khi quét")
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--quick-test", action="store_true",
-                           help="Thử tải tối đa 3 bài từ màn hình Profile đầu tiên, không cuộn hay tra cứu thêm")
-    selection.add_argument("--sample", action="store_true", help="Thử tối đa 3 mục, ưu tiên có cả Post và Reel")
+    selection.add_argument(
+        "--quick-test",
+        action="store_true",
+        help="Thử tải tối đa 3 bài từ màn hình Profile đầu tiên, không cuộn hay tra cứu thêm",
+    )
+    selection.add_argument(
+        "--sample", action="store_true", help="Thử tối đa 3 mục, ưu tiên có cả Post và Reel"
+    )
     selection.add_argument("--limit", type=int, metavar="N", help="Chọn N mã bài đầu tiên của mỗi Profile")
-    parser.add_argument("--max-lookups", type=int, help="Số lần đọc bổ sung trang bài mỗi Profile (mặc định 0)")
+    parser.add_argument(
+        "--max-lookups", type=int, help="Số lần đọc bổ sung trang bài mỗi Profile (mặc định 0)"
+    )
     args = parser.parse_args(argv)
-    if args.quick_test and (not args.download or args.from_report or args.input or
-                            len(args.urls) != 1 or args.max_lookups):
+    if args.quick_test and (
+        not args.download or args.from_report or args.input or len(args.urls) != 1 or args.max_lookups
+    ):
         parser.error("--quick-test cần --download, một URL Profile và Lookups = 0.")
     if args.max_lookups is not None and (not args.download or args.max_lookups < 0):
         parser.error("--max-lookups cần --download và số nguyên không âm.")
@@ -40,7 +50,10 @@ def main(argv=None) -> int:
         report = None
         if args.resume_reels or args.from_report:
             from .discovery import load_for_download, load_for_reels
-            report = load_for_download(args.from_report) if args.from_report else load_for_reels(args.resume_reels)
+
+            report = (
+                load_for_download(args.from_report) if args.from_report else load_for_reels(args.resume_reels)
+            )
             names = [report.name]
         else:
             names = profiles(args.urls, args.input)
@@ -52,6 +65,7 @@ def main(argv=None) -> int:
         from playwright.sync_api import Error
 
         from .access import run
+
         if args.download:
             from .download import DownloadOptions
     except InputError as exc:
@@ -62,11 +76,19 @@ def main(argv=None) -> int:
     try:
         if args.download:
             from .direct import DEFAULT_LOOKUPS
+
             budget = DEFAULT_LOOKUPS if args.max_lookups is None else args.max_lookups
             if report is not None and not budget:
-                print("Báo cáo chỉ lưu mã bài. Lookups=0 chỉ kiểm tra file đã lưu, "
-                      "bài còn thiếu sẽ ở trạng thái Pending.")
-            return run(names, download=DownloadOptions(report, args.limit, args.sample, lookups=budget, quick=args.quick_test))
+                print(
+                    "Báo cáo chỉ lưu mã bài. Lookups=0 chỉ kiểm tra file đã lưu, "
+                    "bài còn thiếu sẽ ở trạng thái Pending."
+                )
+            return run(
+                names,
+                download=DownloadOptions(
+                    report, args.limit, args.sample, lookups=budget, quick=args.quick_test
+                ),
+            )
         if args.resume_reels:
             return run(names, resume=report, max_scrolls=args.max_scrolls)
         return run(names, scan=args.scan, max_scrolls=args.max_scrolls)

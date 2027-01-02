@@ -18,8 +18,17 @@ class ResumeTest(unittest.TestCase):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch("instagram_downloader.discovery.OUTPUT", self.directory))
         self.path = self.directory / "old.json"
-        self.data = dict(profile="sample", status="UNKNOWN", reels_tab="UNKNOWN", scrolls=363,
-                         posts=1501, reels=84, total=1585, duplicates=0, items=[])
+        self.data = dict(
+            profile="sample",
+            status="UNKNOWN",
+            reels_tab="UNKNOWN",
+            scrolls=363,
+            posts=1501,
+            reels=84,
+            total=1585,
+            duplicates=0,
+            items=[],
+        )
         for index in range(self.data["total"]):
             route, kind = ("p", "Post") if index < 1501 else ("reel", "Reel")
             self.data["items"].append(dict(code=f"x{index}", type=kind, url=f"{ORIGIN}/{route}/x{index}/"))
@@ -30,13 +39,15 @@ class ResumeTest(unittest.TestCase):
         scan = load_for_reels(self.path)
         session = Mock()
         session.visit.side_effect = ["SIGNED_IN", "GRID_VISIBLE"]
-        session.sample.return_value = "GRID_VISIBLE", dict(
-            links=[["reel", "x0"], ["reel", "x1501"], ["reel", "abc"]], bottom=True, top=0, busy=False)
+        session.sample.return_value = (
+            "GRID_VISIBLE",
+            dict(links=[["reel", "x0"], ["reel", "x1501"], ["reel", "abc"]], bottom=True, top=0, busy=False),
+        )
         self.assertEqual(check(session, [scan.name], resume=scan), 0)
         self.assertEqual(session.visit.call_args_list, [call(), call("sample", reels=True)])
         self.assertIn("Restored=1585", self.out.getvalue())
         self.assertEqual(self.path.read_bytes(), original)
-        report, = self.directory.glob("scan_sample_*.json")
+        (report,) = self.directory.glob("scan_sample_*.json")
         data = json.loads(report.read_text(encoding="utf-8"))
         self.assertEqual([data[k] for k in ("posts", "reels", "total", "duplicates")], [1500, 86, 1586, 2])
         self.assertEqual(data["reels_tab"], "COMPLETED")
@@ -50,8 +61,14 @@ class ResumeTest(unittest.TestCase):
 
     def test_reject_bad_input_before_login(self):
         with patch("instagram_downloader.access.run") as run, redirect_stderr(StringIO()):
-            for errors in (dict(profile="../bad"), dict(total=2), dict(reels_tab="PENDING"),
-                           dict(reels_tab="NOT_SEEN"), dict(status="COMPLETED"), dict(items=[None])):
+            for errors in (
+                dict(profile="../bad"),
+                dict(total=2),
+                dict(reels_tab="PENDING"),
+                dict(reels_tab="NOT_SEEN"),
+                dict(status="COMPLETED"),
+                dict(items=[None]),
+            ):
                 self.path.write_text(json.dumps({**self.data, **errors}), encoding="utf-8")
                 with self.assertRaises(SystemExit):
                     main(["--resume-reels", str(self.path)])

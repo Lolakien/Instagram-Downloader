@@ -25,14 +25,23 @@ class AccessTest(unittest.TestCase):
         self.assertIsNone(state(USER, GRID, "another"))
 
     def test_restrictions_before_media(self):
-        for flag, result in (("privatePage", "PRIVATE"), ("missing", "UNAVAILABLE"),
-                             ("empty", "EMPTY"), ("password", "SIGNED_OUT"), ("warning", "LIMITED")):
+        for flag, result in (
+            ("privatePage", "PRIVATE"),
+            ("missing", "UNAVAILABLE"),
+            ("empty", "EMPTY"),
+            ("password", "SIGNED_OUT"),
+            ("warning", "LIMITED"),
+        ):
             with self.subTest(flag=flag):
                 self.assertEqual(state(USER, {**GRID, flag: True}, "sample"), result)
 
     def test_redirects(self):
-        for url, status in ((LOGIN_URL, "SIGNED_OUT"), (ORIGIN + "/challenge/abc/", "VERIFY"),
-                            (ORIGIN + "/checkpoint/", "VERIFY"), ("https://other.test/", "UNEXPECTED_SITE")):
+        for url, status in (
+            (LOGIN_URL, "SIGNED_OUT"),
+            (ORIGIN + "/challenge/abc/", "VERIFY"),
+            (ORIGIN + "/checkpoint/", "VERIFY"),
+            ("https://other.test/", "UNEXPECTED_SITE"),
+        ):
             with self.subTest(url=url):
                 self.assertEqual(state(url, GRID, "sample"), status)
         self.assertEqual(state(ORIGIN + "/challenge_me/", GRID, "challenge_me"), "GRID_VISIBLE")
@@ -45,8 +54,13 @@ class AccessTest(unittest.TestCase):
         page.goto.assert_not_called()
 
     def test_http_states(self):
-        for code, status in ((401, "SIGNED_OUT"), (403, "DENIED"), (404, "UNAVAILABLE"),
-                             (429, "LIMITED"), (500, "NETWORK_ERROR")):
+        for code, status in (
+            (401, "SIGNED_OUT"),
+            (403, "DENIED"),
+            (404, "UNAVAILABLE"),
+            (429, "LIMITED"),
+            (500, "NETWORK_ERROR"),
+        ):
             with self.subTest(code=code):
                 page = Mock(url=USER)
                 page.goto.return_value.status = code
@@ -81,8 +95,9 @@ class AccessTest(unittest.TestCase):
             page.goto.side_effect = navigate
             page.evaluate.return_value = GRID
             self.assertEqual(run(["one", "two"]), 0)
-            self.assertEqual([c.args[0] for c in page.goto.call_args_list],
-                             [LOGIN_URL, ORIGIN + "/one/", ORIGIN + "/two/"])
+            self.assertEqual(
+                [c.args[0] for c in page.goto.call_args_list], [LOGIN_URL, ORIGIN + "/one/", ORIGIN + "/two/"]
+            )
             browser.new_context.assert_called_once_with(accept_downloads=False)
             context.close.assert_called_once()
             browser.close.assert_called_once()

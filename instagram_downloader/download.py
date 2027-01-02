@@ -1,4 +1,5 @@
 """Download one post at a time in the current Chromium session."""
+
 import json
 from collections import Counter
 from dataclasses import dataclass
@@ -15,7 +16,14 @@ from .media import Item, MediaError
 
 RUNS = Path("local/runs")
 HALT = STOP | {"AUTH_UNKNOWN", "UNEXPECTED_PAGE", "RESTRICTED_MEDIA"}
-MISSING_SOURCE = {"CAROUSEL_COUNT_UNKNOWN", "IMAGE_PREVIEW_ONLY", "DEFERRED", "NO_MEDIA", "NO_VIDEO_SOURCE", "INCOMPLETE_CAROUSEL"}
+MISSING_SOURCE = {
+    "CAROUSEL_COUNT_UNKNOWN",
+    "IMAGE_PREVIEW_ONLY",
+    "DEFERRED",
+    "NO_MEDIA",
+    "NO_VIDEO_SOURCE",
+    "INCOMPLETE_CAROUSEL",
+}
 
 
 @dataclass(frozen=True)
@@ -41,17 +49,25 @@ def select(scan: Scan, options: DownloadOptions) -> list[Item]:
             if first:
                 selected.append(first)
         return (selected + [i for i in items if i not in selected])[:3]
-    return items[:options.limit]
+    return items[: options.limit]
 
 
-def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=False, browser_one=False) -> int:
+def _one(
+    session: Session, name: str, item: Item, root: Path | None, *, repair=False, browser_one=False
+) -> int:
     grid = session.grid
     if item.code in grid.restricted:
         raise MediaError("RESTRICTED_MEDIA")
     expected = grid.expected.get(item.code, 1)
     try:
-        if storage.already_saved(name, item, root, expected=expected, video=item.code in grid.videos,
-                                 on_album=lambda names: session.notify("album", names)):
+        if storage.already_saved(
+            name,
+            item,
+            root,
+            expected=expected,
+            video=item.code in grid.videos,
+            on_album=lambda names: session.notify("album", names),
+        ):
             return 0
     except MediaError as exc:
         # More confirmed slides than before: replace only with a complete set.
@@ -98,9 +114,17 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
 
     if len(assets) > 1:
         session.notify("album", ("",) * len(assets))
-    return storage.save(name, item, assets, check, root=root, repair=repair,
-                        poll=lambda: session.checkpoint(pause=False), on_request=count_request,
-                        on_file=file_progress if len(assets) > 1 else None)
+    return storage.save(
+        name,
+        item,
+        assets,
+        check,
+        root=root,
+        repair=repair,
+        poll=lambda: session.checkpoint(pause=False),
+        on_request=count_request,
+        on_file=file_progress if len(assets) > 1 else None,
+    )
 
 
 def _initial_grid(session: Session, scan: Scan) -> str:
@@ -126,8 +150,7 @@ def _prepare_queue(session: Session, scan: Scan, options: DownloadOptions):
     grid = session.grid
     base = storage.profile_dir(scan.name, options.root)
     storage.recover_publications(base)
-    observed = [(code, count) for code, count in grid.expected.items()
-                if code in scan.sources]
+    observed = [(code, count) for code, count in grid.expected.items() if code in scan.sources]
     videos = grid.videos.intersection(scan.sources) | {i.code for i in items if i.reel}
     with catalog.database(base, write=bool(observed or videos)) as db:
         if videos:
@@ -148,8 +171,13 @@ def _prepare_queue(session: Session, scan: Scan, options: DownloadOptions):
                 break
             if grid.get(item):
                 try:
-                    if storage.already_saved(scan.name, item, options.root,
-                                             expected=grid.expected.get(item.code, 1), video=item.code in grid.videos):
+                    if storage.already_saved(
+                        scan.name,
+                        item,
+                        options.root,
+                        expected=grid.expected.get(item.code, 1),
+                        video=item.code in grid.videos,
+                    ):
                         continue
                 except MediaError:
                     pass
@@ -188,8 +216,14 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
             prior_lookups = session.requests["lookups"]
             try:
                 session.notify("active", index - 1)
-                count = _one(session, scan.name, item, options.root, repair=options.repair,
-                             browser_one=options.browser_one)
+                count = _one(
+                    session,
+                    scan.name,
+                    item,
+                    options.root,
+                    repair=options.repair,
+                    browser_one=options.browser_one,
+                )
                 status = "SAVED" if count else "SKIPPED"
                 misses = 0
                 saved += bool(count)
@@ -239,7 +273,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
         stopped = "CANCELLED"
 
     session.notify("requests", dict(session.requests), deferred)
-    unprocessed = [i.code for i in items[len(results):]]
+    unprocessed = [i.code for i in items[len(results) :]]
     reasons = dict(Counter(row["reason"] for row in results if "reason" in row))
     session.notify("remaining", len(unprocessed), deferred, reasons)
     if reasons:
@@ -252,15 +286,34 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
     print(f"Selected={len(items)} Saved={saved} Skipped={skipped} Errors={errors} Files={files}", flush=True)
     try:
         RUNS.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile("w", encoding="utf-8", dir=RUNS, prefix=f"run_{scan.name}_",
-                               suffix=".json", delete=False) as file:
-            json.dump({"profile": scan.name, "discovered": len(scan.sources), "selected": len(items),
-                       "already_saved": options.already, "known": options.known,
-                       "unprocessed": len(unprocessed), "unprocessed_codes": unprocessed,
-                       "saved": saved, "skipped": skipped, "errors": errors, "files": files,
-                       "stopped": stopped, "deferred": deferred, "requests": dict(session.requests),
-                       "grid_sources": sources, "deferred_reasons": reasons, "quick": options.quick,
-                       "lookups_paused": lookups_paused, "results": results}, file, indent=2)
+        with NamedTemporaryFile(
+            "w", encoding="utf-8", dir=RUNS, prefix=f"run_{scan.name}_", suffix=".json", delete=False
+        ) as file:
+            json.dump(
+                {
+                    "profile": scan.name,
+                    "discovered": len(scan.sources),
+                    "selected": len(items),
+                    "already_saved": options.already,
+                    "known": options.known,
+                    "unprocessed": len(unprocessed),
+                    "unprocessed_codes": unprocessed,
+                    "saved": saved,
+                    "skipped": skipped,
+                    "errors": errors,
+                    "files": files,
+                    "stopped": stopped,
+                    "deferred": deferred,
+                    "requests": dict(session.requests),
+                    "grid_sources": sources,
+                    "deferred_reasons": reasons,
+                    "quick": options.quick,
+                    "lookups_paused": lookups_paused,
+                    "results": results,
+                },
+                file,
+                indent=2,
+            )
         session.notify("run_report", Path(file.name))
         print(f"DownloadReport={RUNS / Path(file.name).name}")
     except OSError:
@@ -281,8 +334,14 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
 
 
 def download_profiles(session: Session, names: list[str], options: DownloadOptions) -> int:
-    if options.quick and (options.report or options.browser_one or options.lookups
-                          or options.sample or options.limit is not None or len(names) != 1):
+    if options.quick and (
+        options.report
+        or options.browser_one
+        or options.lookups
+        or options.sample
+        or options.limit is not None
+        or len(names) != 1
+    ):
         raise ValueError("Quick test requires a single profile and no extra requests")
     result = 0
     for name in names:

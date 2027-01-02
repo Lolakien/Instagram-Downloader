@@ -1,4 +1,5 @@
 """Pick direct media files only from data matching the current permalink."""
+
 import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -40,10 +41,14 @@ def direct_url(url: object) -> bool:
     except ValueError:
         return False
     host = parts.hostname or ""
-    return (parts.scheme == "https" and parts.netloc.lower() == host
-            and any(host == d or host.endswith("." + d) for d in CDN_DOMAINS)
-            and bool(parts.path.strip("/")) and not parts.fragment
-            and not re.search(r"(^|&)(bytestart|byteend|range)=", parts.query, re.I))
+    return (
+        parts.scheme == "https"
+        and parts.netloc.lower() == host
+        and any(host == d or host.endswith("." + d) for d in CDN_DOMAINS)
+        and bool(parts.path.strip("/"))
+        and not parts.fragment
+        and not re.search(r"(^|&)(bytestart|byteend|range)=", parts.query, re.I)
+    )
 
 
 def matching_nodes(payload, code: str):
@@ -66,23 +71,38 @@ def _size(value) -> int:
 
 
 def _is_video(node: dict) -> bool:
-    return (node.get("is_video") is True or node.get("media_type") == 2
-            or str(node.get("__typename", "")).endswith("Video")
-            or bool(node.get("video_versions") or node.get("video_resources")
-                    or node.get("video_url") or node.get("video_dash_manifest")))
+    return (
+        node.get("is_video") is True
+        or node.get("media_type") == 2
+        or str(node.get("__typename", "")).endswith("Video")
+        or bool(
+            node.get("video_versions")
+            or node.get("video_resources")
+            or node.get("video_url")
+            or node.get("video_dash_manifest")
+        )
+    )
 
 
 def _is_album(node: dict) -> bool:
-    return (node.get("media_type") == 8 or str(node.get("__typename", "")).endswith("Sidecar")
-            or bool(node.get("carousel_media") or node.get("edge_sidecar_to_children")
-                    or node.get("carousel_media_count")))
+    return (
+        node.get("media_type") == 8
+        or str(node.get("__typename", "")).endswith("Sidecar")
+        or bool(
+            node.get("carousel_media")
+            or node.get("edge_sidecar_to_children")
+            or node.get("carousel_media_count")
+        )
+    )
 
 
 def _children(node: dict) -> tuple[list, int]:
     sidecar = node.get("edge_sidecar_to_children")
     if isinstance(sidecar, dict) and isinstance(sidecar.get("edges"), list):
-        return ([edge.get("node") if isinstance(edge, dict) else None for edge in sidecar["edges"]],
-                _size(sidecar.get("count")))
+        return (
+            [edge.get("node") if isinstance(edge, dict) else None for edge in sidecar["edges"]],
+            _size(sidecar.get("count")),
+        )
     children = node.get("carousel_media")
     return (children if isinstance(children, list) else [], _size(node.get("carousel_media_count")))
 

@@ -14,8 +14,9 @@ from instagram_downloader.profiles import ORIGIN
 
 
 def frame(*codes, top=0, bottom=True, busy=False, reels=False):
-    return "GRID_VISIBLE", dict(links=[("p", code) for code in codes], top=top, bottom=bottom,
-                                busy=busy, reelsTab=reels)
+    return "GRID_VISIBLE", dict(
+        links=[("p", code) for code in codes], top=top, bottom=bottom, busy=busy, reelsTab=reels
+    )
 
 
 class DiscoveryTest(unittest.TestCase):
@@ -27,7 +28,7 @@ class DiscoveryTest(unittest.TestCase):
         self.scan = Scan("example")
 
     def report(self):
-        file, = self.output.glob("*.json")
+        (file,) = self.output.glob("*.json")
         return json.loads(file.read_text(encoding="utf-8"))
 
     def test_unique_codes_and_reel_precedence(self):
@@ -36,15 +37,19 @@ class DiscoveryTest(unittest.TestCase):
         self.scan.collect([("reel", "A"), ("p", "b_1-")], "Reels")
         data = self.scan.report("COMPLETED")
         self.assertEqual([data[k] for k in ("posts", "reels", "duplicates", "total")], [1, 2, 1, 3])
-        self.assertEqual([i["url"] for i in data["items"]],
-                         [ORIGIN + s for s in ("/p/a/", "/reel/A/", "/reel/b_1-/")])
+        self.assertEqual(
+            [i["url"] for i in data["items"]], [ORIGIN + s for s in ("/p/a/", "/reel/A/", "/reel/b_1-/")]
+        )
 
     def test_lazy_grid_then_reels_in_one_session(self):
         self.session.visit.return_value = "GRID_VISIBLE"
         self.session.sample.side_effect = [
-            frame("a", bottom=False, reels=True), frame("b", top=50, busy=True),
-            frame("b", top=50), frame("b", top=50),
-            *[frame("c", top=50)] * 7, *[frame("a", "d")] * 7,
+            frame("a", bottom=False, reels=True),
+            frame("b", top=50, busy=True),
+            frame("b", top=50),
+            frame("b", top=50),
+            *[frame("c", top=50)] * 7,
+            *[frame("a", "d")] * 7,
         ]
         self.assertEqual(scan_profile(self.session, "example"), "COMPLETED")
         self.session.visit.assert_called_once_with("example", reels=True)
@@ -65,8 +70,9 @@ class DiscoveryTest(unittest.TestCase):
     def test_limit_captures_last_frame(self):
         self.session.sample.side_effect = [frame("a", bottom=False), frame("b", top=5, bottom=False)]
         self.assertEqual(scan_profile(self.session, "example", 1), "SCROLL_LIMIT")
-        self.assertEqual(self.session.sample.call_args_list,
-                         [call("example", False, True), call("example", False, False)])
+        self.assertEqual(
+            self.session.sample.call_args_list, [call("example", False, True), call("example", False, False)]
+        )
         self.assertEqual(self.report()["total"], 2)
 
     def test_unconfirmed_bottom_keeps_partial_ids_without_claiming_completion(self):
@@ -74,7 +80,7 @@ class DiscoveryTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 scan = Scan("example")
                 status, data = frame("post")
-                self.session.sample.return_value = status, dict(data, **{flag:True})
+                self.session.sample.return_value = status, dict(data, **{flag: True})
                 self.assertEqual(discover(self.session, scan, None), "INCOMPLETE")
                 self.assertEqual(scan.posts_tab, "END_UNCONFIRMED")
                 self.assertIn("post", scan.sources)
@@ -86,9 +92,10 @@ class DiscoveryTest(unittest.TestCase):
             [(status, dict(data, inflight=True))] * 8
             + [(status, dict(data, activity=1))] * 5
             + [(status, dict(data, activity=2))] * 5
-            + [frame("post","late")] * 7)
-        self.assertEqual(discover(self.session,self.scan,None),"COMPLETED")
-        self.assertIn("late",self.scan.sources)
+            + [frame("post", "late")] * 7
+        )
+        self.assertEqual(discover(self.session, self.scan, None), "COMPLETED")
+        self.assertIn("late", self.scan.sources)
 
     def test_stuck_spinner_is_not_completion(self):
         self.session.sample.return_value = frame("a", busy=True)
@@ -123,8 +130,11 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(self.report()["profile"], "c")
 
     def test_prevent_scroll_after_redirect(self):
-        for path, status in (("/challenge/", "VERIFY"), ("/accounts/login/", "SIGNED_OUT"),
-                             ("/elsewhere/", "UNKNOWN")):
+        for path, status in (
+            ("/challenge/", "VERIFY"),
+            ("/accounts/login/", "SIGNED_OUT"),
+            ("/elsewhere/", "UNKNOWN"),
+        ):
             page = Mock(url=ORIGIN + path)
             page.is_closed.return_value = False
             self.assertEqual(Session(page).sample("example", False, True)[0], status)
@@ -134,8 +144,11 @@ class DiscoveryTest(unittest.TestCase):
         for code, state in ((401, "SIGNED_OUT"), (403, "DENIED"), (429, "LIMITED")):
             session = Session(Mock())
             session.checking_profile = True
-            session.watch(SimpleNamespace(url=ORIGIN + "/data", status=code,
-                                          request=SimpleNamespace(resource_type="fetch")))
+            session.watch(
+                SimpleNamespace(
+                    url=ORIGIN + "/data", status=code, request=SimpleNamespace(resource_type="fetch")
+                )
+            )
             self.assertEqual(session.sample("example", False, True), (state, {}))
             session.page.evaluate.assert_not_called()
 
@@ -144,21 +157,27 @@ class DiscoveryTest(unittest.TestCase):
         with patch("instagram_downloader.access.run", return_value=0) as run:
             self.assertEqual(main(["--scan", "--max-scrolls", "2", url]), 0)
             run.assert_called_once_with(["example"], scan=True, max_scrolls=2)
-        for options in (["--scan", "--validate-only"], ["--max-scrolls", "1"],
-                        ["--scan", "--max-scrolls", "0"]):
+        for options in (
+            ["--scan", "--validate-only"],
+            ["--max-scrolls", "1"],
+            ["--scan", "--max-scrolls", "0"],
+        ):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as exc:
                 main([*options, url])
             self.assertEqual(exc.exception.code, 2)
 
     def test_login_can_receive_unauthenticated_background_response(self):
         session = Session(Mock())
-        session.watch(SimpleNamespace(url=ORIGIN + "/data", status=401,
-                                      request=SimpleNamespace(resource_type="fetch")))
+        session.watch(
+            SimpleNamespace(url=ORIGIN + "/data", status=401, request=SimpleNamespace(resource_type="fetch"))
+        )
         self.assertIsNone(session.stop)
 
     def test_grid_temporarily_unmounted(self):
         self.session.sample.side_effect = [
-            frame("one"), ("LOADING", {}), *[frame("two")] * 7,
+            frame("one"),
+            ("LOADING", {}),
+            *[frame("two")] * 7,
         ]
         self.assertEqual(discover(self.session, self.scan, None), "COMPLETED")
         self.assertEqual(list(self.scan.sources), ["one", "two"])

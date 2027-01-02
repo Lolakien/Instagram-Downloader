@@ -1,4 +1,5 @@
 """Playwright integration tests. All document and resource requests are intercepted."""
+
 import json
 import os
 import unittest
@@ -31,11 +32,16 @@ class BrowserTest(unittest.TestCase):
 
     def setUp(self):
         # Use a reserved domain even if a browser request escapes interception.
-        self.enterContext(patch.multiple(
-            "instagram_downloader.access", ORIGIN="https://instagram.test",
-            LOGIN_URL="https://instagram.test/accounts/login/", HOSTS={"instagram.test"},
-            LOGIN_WAIT=4, PROFILE_WAIT=2,
-        ))
+        self.enterContext(
+            patch.multiple(
+                "instagram_downloader.access",
+                ORIGIN="https://instagram.test",
+                LOGIN_URL="https://instagram.test/accounts/login/",
+                HOSTS={"instagram.test"},
+                LOGIN_WAIT=4,
+                PROFILE_WAIT=2,
+            )
+        )
         context = self.browser.new_context(service_workers="block")
         self.addCleanup(context.close)
         self.body = ""
@@ -73,40 +79,46 @@ class BrowserTest(unittest.TestCase):
         <script>setTimeout(() => document.querySelector("main").insertAdjacentHTML("beforeend",
         '<a href="/example/p/two/"><img width="24" height="24"></a><a href="/example/reels/">Reels</a>'),450)</script>"""
         self.reels = THUMB
-        self.assertEqual(self.session.visit("example"),"GRID_VISIBLE")
-        scan=Scan("example")
-        self.assertEqual(discover(self.session,scan,None),"COMPLETED")
-        self.assertEqual(list(scan.sources),["one","two","abc"])
+        self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
+        scan = Scan("example")
+        self.assertEqual(discover(self.session, scan, None), "COMPLETED")
+        self.assertEqual(list(scan.sources), ["one", "two", "abc"])
 
     def test_empty_posts_still_discovers_reels(self):
         self.body = '<p>No posts yet</p><a href="/example/reels/">Reels</a>'
         self.reels = THUMB
-        self.assertEqual(self.session.visit("example"),"EMPTY_WITH_REELS")
-        scan=Scan("example")
-        self.assertEqual(discover(self.session,scan,None),"COMPLETED")
-        self.assertEqual((scan.posts_tab,scan.reels_tab,list(scan.sources)),("EMPTY","COMPLETED",["abc"]))
+        self.assertEqual(self.session.visit("example"), "EMPTY_WITH_REELS")
+        scan = Scan("example")
+        self.assertEqual(discover(self.session, scan, None), "COMPLETED")
+        self.assertEqual(
+            (scan.posts_tab, scan.reels_tab, list(scan.sources)), ("EMPTY", "COMPLETED", ["abc"])
+        )
 
     def test_empty_reels_preserves_posts(self):
-        self.body = '<a href="/example/reels/">Reels</a><a href="/example/p/one/"><img width="20" height="20"></a>'
+        self.body = (
+            '<a href="/example/reels/">Reels</a><a href="/example/p/one/"><img width="20" height="20"></a>'
+        )
         self.reels = "<p>No posts yet</p>"
-        self.assertEqual(self.session.visit("example"),"GRID_VISIBLE")
-        scan=Scan("example")
-        self.assertEqual(discover(self.session,scan,None),"COMPLETED")
-        self.assertEqual((scan.posts_tab,scan.reels_tab,list(scan.sources)),("COMPLETED","EMPTY",["one"]))
+        self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
+        scan = Scan("example")
+        self.assertEqual(discover(self.session, scan, None), "COMPLETED")
+        self.assertEqual(
+            (scan.posts_tab, scan.reels_tab, list(scan.sources)), ("COMPLETED", "EMPTY", ["one"])
+        )
 
     def test_browser_stops_on_background_warning(self):
         self.permalinks["/reel/abc/"] = "<script>fetch('/graphql/query')</script>"
-        self.data={"message":"feedback_required"}
-        with self.assertRaisesRegex(MediaError,"LIMITED"):
-            open_item(self.session,Item("abc",True))
-        self.assertEqual(self.session.stop,"LIMITED")
+        self.data = {"message": "feedback_required"}
+        with self.assertRaisesRegex(MediaError, "LIMITED"):
+            open_item(self.session, Item("abc", True))
+        self.assertEqual(self.session.stop, "LIMITED")
 
     def test_browser_waits_for_movie_after_preview(self):
         self.permalinks["/p/abc/"] = """<script type="application/json">
           {"code":"abc","media_type":1,"display_url":"https://img.cdninstagram.com/cover"}</script>
           <script>setTimeout(()=>fetch('/graphql/query'),600)</script>"""
-        self.data={"code":"abc","media_type":2,"video_url":"https://video.fbcdn.net/v"}
-        self.assertTrue(open_item(self.session,Item("abc",False))[0].video)
+        self.data = {"code": "abc", "media_type": 2, "video_url": "https://video.fbcdn.net/v"}
+        self.assertTrue(open_item(self.session, Item("abc", False))[0].video)
 
     def test_login_and_grid(self):
         self.assertEqual(self.session.visit(), "SIGNED_IN")
@@ -114,24 +126,23 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
 
     def test_private_and_empty(self):
-        for message, expected in (("Tài khoản này ở chế độ riêng tư", "PRIVATE"),
-                                  ("No posts yet", "EMPTY")):
+        for message, expected in (("Tài khoản này ở chế độ riêng tư", "PRIVATE"), ("No posts yet", "EMPTY")):
             self.body = f"<p>{message}</p>{THUMB}"
             self.assertEqual(self.session.visit("example"), expected)
 
     def test_suggested_or_wrong_account_is_not_a_grid(self):
-        self.body = '<p>Suggested for you</p>' + THUMB.replace('/example/', '/')
+        self.body = "<p>Suggested for you</p>" + THUMB.replace("/example/", "/")
         self.assertEqual(self.session.visit("example"), "UNKNOWN")
-        self.body = THUMB.replace('/example/', '/other/')
+        self.body = THUMB.replace("/example/", "/other/")
         self.assertEqual(self.session.visit("example"), "UNKNOWN")
 
     def test_warning_and_redirect(self):
-        self.body = '<h2>Try again later</h2>' + THUMB
+        self.body = "<h2>Try again later</h2>" + THUMB
         self.assertEqual(self.session.visit("example"), "LIMITED")
         self.assertEqual(self.session.visit("challenge"), "VERIFY")
 
     def test_automation_warning_stops_before_profile_download(self):
-        self.body = '<h2>We suspect automated behavior on your account</h2>' + THUMB
+        self.body = "<h2>We suspect automated behavior on your account</h2>" + THUMB
         self.assertEqual(self.session.visit("example"), "LIMITED")
 
     def test_http_limit(self):
@@ -161,7 +172,9 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(scan.reels_tab, "COMPLETED")
 
     def test_filters_non_grid_links(self):
-        self.body = THUMB + """
+        self.body = (
+            THUMB
+            + """
             <a href="https://outside.test/p/external/"><img></a>
             <a href="/other/p/wrong/"><img></a>
             <a href="/p/malformed%20id/"><img></a>
@@ -170,13 +183,16 @@ class BrowserTest(unittest.TestCase):
             <a href="/p/textonly/">text</a>
             <div role="dialog"><a href="/p/dialog/"><img></a></div>
         """
+        )
         self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
         status, flags = self.session.sample("example", False, False)
         self.assertEqual(status, "GRID_VISIBLE")
         self.assertEqual(flags["links"], [["reel", "abc"]])
 
     def test_stop_when_warning_appears_on_scroll(self):
-        self.body = THUMB + """
+        self.body = (
+            THUMB
+            + """
             <div style="height: 2000px"></div>
             <script>
               window.addEventListener("scroll", () => {
@@ -184,6 +200,7 @@ class BrowserTest(unittest.TestCase):
               }, {once:true});
             </script>
         """
+        )
         self.assertEqual(self.session.visit("example"), "GRID_VISIBLE")
         scan = Scan("example")
         self.assertEqual(discover(self.session, scan, 5), "LIMITED")
@@ -223,26 +240,41 @@ class BrowserTest(unittest.TestCase):
             <a href="/p/abc/"><img width="50" height="60"></a>
         """
         self.reels = THUMB
-        image = {"media_type": 1, "original_width": 1080, "original_height": 1350,
-                 "image_versions2": {"candidates": [{"url": "https://img.cdninstagram.com/p",
-                                                    "width": 1080, "height": 1350}]}}
-        video = {"media_type": 2, "video_versions": [
-            {"url": "https://video.fbcdn.net/z", "width": 1080, "height": 1920}]}
-        album = {"code": "album", "carousel_media_count": 2,
-                 "carousel_media": [image, video]}
+        image = {
+            "media_type": 1,
+            "original_width": 1080,
+            "original_height": 1350,
+            "image_versions2": {
+                "candidates": [{"url": "https://img.cdninstagram.com/p", "width": 1080, "height": 1350}]
+            },
+        }
+        video = {
+            "media_type": 2,
+            "video_versions": [{"url": "https://video.fbcdn.net/z", "width": 1080, "height": 1920}],
+        }
+        album = {"code": "album", "carousel_media_count": 2, "carousel_media": [image, video]}
         payload = json.dumps([dict(image, code="photo"), album])
         self.body += f'<script type="application/json">{payload}</script>'
         self.reels += """<script>fetch('/graphql/query').then(r=>r.json())</script>"""
         self.data = {"items": [dict(video, code="abc")]}
-        with patch("instagram_downloader.storage.httpx.stream", side_effect=[
-                media_response(sample_png(1080, 1350)), media_response(sample_png(1080, 1350)), media_response(MP4), media_response(MP4)]) as http:
+        with patch(
+            "instagram_downloader.storage.httpx.stream",
+            side_effect=[
+                media_response(sample_png(1080, 1350)),
+                media_response(sample_png(1080, 1350)),
+                media_response(MP4),
+                media_response(MP4),
+            ],
+        ) as http:
             self.assertEqual(check(self.session, ["example"], download=DownloadOptions()), 0)
-            self.assertEqual([c.args[1].rsplit("/", 1)[-1] for c in http.call_args_list], ["p", "p", "z", "z"])
+            self.assertEqual(
+                [c.args[1].rsplit("/", 1)[-1] for c in http.call_args_list], ["p", "p", "z", "z"]
+            )
         self.assertEqual(self.visits, ["/accounts/login/", "/example/", "/example/reels/"])
         self.assertEqual(self.session.requests["lookups"], 0)
         self.assertEqual(self.session.requests["reused"], 3)
         self.assertEqual(self.session.requests["media"], 4)
-        run, = (base / "runs").glob("*.json")
+        (run,) = (base / "runs").glob("*.json")
         summary = json.loads(run.read_text(encoding="utf-8"))
         self.assertEqual((summary["saved"], summary["files"]), (3, 4))
         self.assertEqual(len(list(base.rglob("*.png"))), 2)

@@ -1,4 +1,5 @@
 """Validated file lists for flat media and pre-0.7 album folders."""
+
 import hashlib
 import json
 import os
@@ -24,7 +25,10 @@ def exists(path):
         info = path.lstat()
     except FileNotFoundError:
         return False
-    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+    if (
+        stat.S_ISLNK(info.st_mode)
+        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
         conflict()
     return True
 
@@ -114,11 +118,16 @@ def database(profile, *, write=False):
 
 def lookup(db, code):
     check_code(code)
-    if db is None or not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_files'").fetchone():
+    if (
+        db is None
+        or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_files'").fetchone()
+    ):
         return None
-    rows = db.execute("""SELECT reel,position,total,filename,bytes,sha256
-                         FROM media_files WHERE code=? ORDER BY position""", (code,)).fetchall()
+    rows = db.execute(
+        """SELECT reel,position,total,filename,bytes,sha256
+                         FROM media_files WHERE code=? ORDER BY position""",
+        (code,),
+    ).fetchall()
     if not rows:
         return None
     item = Item(code, bool(rows[0][0]))
@@ -133,9 +142,12 @@ def lookup(db, code):
 
 
 def add_items(db, rows):
-    db.executemany("""INSERT INTO items(code, reel) VALUES(?, ?)
+    db.executemany(
+        """INSERT INTO items(code, reel) VALUES(?, ?)
         ON CONFLICT(code) DO UPDATE SET reel=1
-        WHERE excluded.reel=1 AND items.reel=0""", rows)
+        WHERE excluded.reel=1 AND items.reel=0""",
+        rows,
+    )
 
 
 def remember_videos(db, codes):
@@ -146,22 +158,31 @@ def remember_videos(db, codes):
 def video_codes(db):
     if db is None:
         return set()
-    tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    codes = {code for code, in db.execute("SELECT code FROM items WHERE reel=1")} if "items" in tables else set()
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    codes = (
+        {code for (code,) in db.execute("SELECT code FROM items WHERE reel=1")}
+        if "items" in tables
+        else set()
+    )
     if "video_items" in tables:
-        codes.update(code for code, in db.execute("SELECT code FROM video_items"))
+        codes.update(code for (code,) in db.execute("SELECT code FROM video_items"))
     return codes
 
 
 def remember(db, counts):
-    db.executemany("""INSERT INTO album_counts(code,expected) VALUES(?,?)
+    db.executemany(
+        """INSERT INTO album_counts(code,expected) VALUES(?,?)
         ON CONFLICT(code) DO UPDATE SET expected=excluded.expected
-        WHERE excluded.expected>album_counts.expected""", counts)
+        WHERE excluded.expected>album_counts.expected""",
+        counts,
+    )
 
 
 def expectations(db):
-    if db is None or not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='album_counts'").fetchone():
+    if (
+        db is None
+        or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='album_counts'").fetchone()
+    ):
         return {}
     return dict(db.execute("SELECT code,expected FROM album_counts"))
 
@@ -173,18 +194,27 @@ def record(db, item, entries):
     if len(entries) > 1:
         remember(db, [(item.code, len(entries))])
     db.execute("DELETE FROM media_files WHERE code=?", (item.code,))
-    db.executemany("""INSERT INTO media_files(code,reel,position,total,filename,bytes,sha256)
+    db.executemany(
+        """INSERT INTO media_files(code,reel,position,total,filename,bytes,sha256)
                       VALUES (?,?,?,?,?,?,?)""",
-                   [(item.code, int(item.reel), i, len(entries), e.name, e.size, e.digest)
-                    for i, e in enumerate(entries, 1)])
+        [
+            (item.code, int(item.reel), i, len(entries), e.name, e.size, e.digest)
+            for i, e in enumerate(entries, 1)
+        ],
+    )
 
 
 def legacy_entries(path, item):
     """Only allow files named by the exact legacy manifest. Never trust its paths."""
     check_code(item.code)
     manifest = path / "index.json"
-    if (not exists(path) or not path.is_dir() or not exists(manifest)
-            or not manifest.is_file() or path.name != f"IG_{item.code}"):
+    if (
+        not exists(path)
+        or not path.is_dir()
+        or not exists(manifest)
+        or not manifest.is_file()
+        or path.name != f"IG_{item.code}"
+    ):
         conflict()
     try:
         info = json.loads(manifest.read_text(encoding="utf-8"))

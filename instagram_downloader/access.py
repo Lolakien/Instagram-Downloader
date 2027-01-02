@@ -1,4 +1,5 @@
 """Read-only checks via visible page signals. No cookies or form values are read."""
+
 from contextlib import contextmanager, nullcontext, suppress
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -23,12 +24,24 @@ def data_request(request):
     if request.resource_type not in ("fetch", "xhr"):
         return False
     url = urlsplit(request.url)
-    return (url.scheme == "https" and url.netloc in HOSTS | {"i.instagram.com"}
-            and (url.path == "/graphql" or url.path.startswith(("/graphql/", "/api/"))))
+    return (
+        url.scheme == "https"
+        and url.netloc in HOSTS | {"i.instagram.com"}
+        and (url.path == "/graphql" or url.path.startswith(("/graphql/", "/api/")))
+    )
 
 
-STOP = {"LIMITED", "VERIFY", "DENIED", "SIGNED_OUT", "UNEXPECTED_SITE",
-        "LOGIN_TIMEOUT", "BROWSER_CLOSED", "NETWORK_ERROR", "SAVE_ERROR"}
+STOP = {
+    "LIMITED",
+    "VERIFY",
+    "DENIED",
+    "SIGNED_OUT",
+    "UNEXPECTED_SITE",
+    "LOGIN_TIMEOUT",
+    "BROWSER_CLOSED",
+    "NETWORK_ERROR",
+    "SAVE_ERROR",
+}
 
 # Return only grid identifiers and state, never page text, form inputs or session identifiers.
 SIGNALS = r"""({name, advance}) => {
@@ -101,7 +114,8 @@ def state(url: str, flags: dict, name: str | None, *, reels=False) -> str | None
     if flags.get("warning"):
         return "LIMITED"
     if path.lstrip("/").split("/")[0] in {"challenge", "checkpoint"} or path in (
-        "/accounts/suspended", "/accounts/disabled"
+        "/accounts/suspended",
+        "/accounts/disabled",
     ):
         return "VERIFY"
     if flags.get("password") or path.startswith(("/accounts/login", "/accounts/two_factor")):
@@ -125,10 +139,13 @@ def state(url: str, flags: dict, name: str | None, *, reels=False) -> str | None
 def reels_diagnostic(url: str, name: str, flags: dict) -> None:
     """Report only structural signals, never page text or redirected URLs."""
     matched = urlsplit(url).path.lower().rstrip("/") == f"/{name}/reels"
-    print(f"ReelsCheck Path={int(matched)} Auth={int(bool(flags.get('auth')))} "
-          f"Header={int(bool(flags.get('header')))} Scoped={int(bool(flags.get('scopedMedia')))} "
-          f"Candidates={flags.get('candidates', 0)} Tiles={len(flags.get('links', []))} "
-          f"Busy={int(bool(flags.get('busy')))}", flush=True)
+    print(
+        f"ReelsCheck Path={int(matched)} Auth={int(bool(flags.get('auth')))} "
+        f"Header={int(bool(flags.get('header')))} Scoped={int(bool(flags.get('scopedMedia')))} "
+        f"Candidates={flags.get('candidates', 0)} Tiles={len(flags.get('links', []))} "
+        f"Busy={int(bool(flags.get('busy')))}",
+        flush=True,
+    )
 
 
 def _noop(*args, **kwargs):
@@ -179,8 +196,11 @@ class Session:
             self.data_failed = True
         if response.status == 429:
             self.stop = "LIMITED"
-        elif (self.checking_profile and response.status in (401, 403)
-              and response.request.resource_type in ("fetch", "xhr")):
+        elif (
+            self.checking_profile
+            and response.status in (401, 403)
+            and response.request.resource_type in ("fetch", "xhr")
+        ):
             self.stop = "SIGNED_OUT" if response.status == 401 else "DENIED"
 
     def visit(self, name: str | None = None, *, reels=False) -> str:
@@ -289,13 +309,25 @@ class Session:
                 status = "LOADING"  # Resample the new grid without consuming a scroll.
         links = flags.get("links")
         more = bool(self.grid is not None and links and links[-1][1] in self.grid.more_after)
-        flags = dict(flags, inflight=bool(self.inflight), activity=self.activity, data_failed=self.data_failed,
-                     has_more=more)
+        flags = dict(
+            flags,
+            inflight=bool(self.inflight),
+            activity=self.activity,
+            data_failed=self.data_failed,
+            has_more=more,
+        )
         return self.stop or status or "UNKNOWN", flags
 
 
-def check(session: Session, names: list[str], *, scan=False, max_scrolls=None,
-          resume: Scan | None = None, download: "DownloadOptions | None" = None) -> int:
+def check(
+    session: Session,
+    names: list[str],
+    *,
+    scan=False,
+    max_scrolls=None,
+    resume: Scan | None = None,
+    download: "DownloadOptions | None" = None,
+) -> int:
     print("Đăng nhập trực tiếp trong Chromium. Tự nhận diện trong tối đa 10 phút.", flush=True)
     login = session.visit()
     print(f"Login={login}", flush=True)
@@ -303,8 +335,10 @@ def check(session: Session, names: list[str], *, scan=False, max_scrolls=None,
         return 2
     if download is not None:
         from .download import download_profiles
+
         return download_profiles(session, names, download)
     from .direct import collect_grid
+
     if resume is not None:
         with collect_grid(session, resume.name):
             status = scan_profile(session, resume.name, max_scrolls, resume=resume)
@@ -351,7 +385,13 @@ def browser_session(*, notify=_noop, checkpoint=_noop):
                 browser.close()
 
 
-def run(names: list[str], *, scan=False, max_scrolls=None,
-          resume: Scan | None = None, download: "DownloadOptions | None" = None) -> int:
+def run(
+    names: list[str],
+    *,
+    scan=False,
+    max_scrolls=None,
+    resume: Scan | None = None,
+    download: "DownloadOptions | None" = None,
+) -> int:
     with browser_session() as session:
         return check(session, names, scan=scan, max_scrolls=max_scrolls, resume=resume, download=download)

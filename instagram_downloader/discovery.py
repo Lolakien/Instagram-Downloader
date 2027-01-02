@@ -1,4 +1,5 @@
 """Discover links from already visible profile grids, without opening media."""
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -47,13 +48,26 @@ class Scan:
             reels += reel
             duplicates += len(sources) > 1
             route = "reel" if reel else "p"
-            items.append({"code": code, "type": "Reel" if reel else "Post",
-                          "url": f"{ORIGIN}/{route}/{code}/",
-                          "sources": [list(source) for source in sorted(sources)]})
-        return {"profile": self.name, "status": status, "posts_tab": self.posts_tab,
-                "reels_tab": self.reels_tab,
-                "scrolls": self.scrolls, "posts": len(items) - reels, "reels": reels,
-                "duplicates": duplicates, "total": len(items), "items": items}
+            items.append(
+                {
+                    "code": code,
+                    "type": "Reel" if reel else "Post",
+                    "url": f"{ORIGIN}/{route}/{code}/",
+                    "sources": [list(source) for source in sorted(sources)],
+                }
+            )
+        return {
+            "profile": self.name,
+            "status": status,
+            "posts_tab": self.posts_tab,
+            "reels_tab": self.reels_tab,
+            "scrolls": self.scrolls,
+            "posts": len(items) - reels,
+            "reels": reels,
+            "duplicates": duplicates,
+            "total": len(items),
+            "items": items,
+        }
 
 
 def load_for_reels(path: Path) -> Scan:
@@ -73,11 +87,24 @@ def _load_report(path: Path, *, completed: bool, legacy_only=False) -> Scan:
         name = data["profile"]
         if not isinstance(name, str) or username(f"{ORIGIN}/{name}/") != name:
             raise ValueError
-        allowed = ("INCOMPLETE", "END_UNCONFIRMED", "UNKNOWN", "STALLED", "SCROLL_LIMIT", "NETWORK_ERROR", "BROWSER_CLOSED", "CANCELLED")
+        allowed = (
+            "INCOMPLETE",
+            "END_UNCONFIRMED",
+            "UNKNOWN",
+            "STALLED",
+            "SCROLL_LIMIT",
+            "NETWORK_ERROR",
+            "BROWSER_CLOSED",
+            "CANCELLED",
+        )
         if completed:
             if data["status"] != "COMPLETED" or data["reels_tab"] not in ("COMPLETED", "NOT_SEEN", "EMPTY"):
                 raise InputError("Chỉ tải từ báo cáo đã quét xong Profile (Scan=COMPLETED).")
-        elif data["status"] not in allowed or data["reels_tab"] not in ("OPENED", data["status"], "END_UNCONFIRMED"):
+        elif data["status"] not in allowed or data["reels_tab"] not in (
+            "OPENED",
+            data["status"],
+            "END_UNCONFIRMED",
+        ):
             raise InputError("Cần báo cáo đã quét xong Posts và dừng tại tab Reels.")
         if not isinstance(data["items"], list):
             raise ValueError
@@ -145,15 +172,27 @@ def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> st
         scan.observe(session, links, tab)
         before = len(seen)
         seen.update(code for _, code in links)
-        position = (frame["top"], frame["bottom"], frame.get("height"), len(seen),
-                    frame.get("activity"), scan.reels_tab, tuple(map(tuple, links)))
+        position = (
+            frame["top"],
+            frame["bottom"],
+            frame.get("height"),
+            len(seen),
+            frame.get("activity"),
+            scan.reels_tab,
+            tuple(map(tuple, links)),
+        )
         moved = previous is None or previous[0] != position[0]
         if moved or len(seen) != before:
             session.notify("scanning", tab, scan.scrolls, len(scan.sources))
             print(f"Tab={tab} Scroll={scan.scrolls} Discovered={len(scan.sources)}", flush=True)
         idle = 0 if moved or len(seen) != before else idle + 1
-        settled = (frame["bottom"] and position == previous and not frame["busy"]
-                   and not frame.get("inflight") and not frame.get("has_more"))
+        settled = (
+            frame["bottom"]
+            and position == previous
+            and not frame["busy"]
+            and not frame.get("inflight")
+            and not frame.get("has_more")
+        )
         quiet = quiet + 1 if settled else 0
         if quiet >= BOTTOM_CHECKS:
             return "END_UNCONFIRMED" if frame.get("data_failed") else "COMPLETED"
@@ -194,7 +233,9 @@ def discover_reels(session: "Session", scan: Scan, limit: int | None) -> str:
     return "INCOMPLETE" if status == "END_UNCONFIRMED" else status
 
 
-def scan_profile(session: "Session", name: str, limit: int | None = None, *, resume: Scan | None = None) -> str:
+def scan_profile(
+    session: "Session", name: str, limit: int | None = None, *, resume: Scan | None = None
+) -> str:
     return scan_and_report(session, resume or Scan(name), limit, resume_reels=resume is not None)
 
 
@@ -217,12 +258,16 @@ def scan_and_report(session: "Session", scan: Scan, limit: int | None = None, *,
     data = scan.report(status)
     if getattr(session, "history", None) is not None:
         data["profile_history"] = True
-    print(f"Scan={status} PostsTab={scan.posts_tab} ReelsTab={scan.reels_tab} Posts={data['posts']} Reels={data['reels']} "
-          f"Duplicates={data['duplicates']} Total={data['total']}", flush=True)
+    print(
+        f"Scan={status} PostsTab={scan.posts_tab} ReelsTab={scan.reels_tab} Posts={data['posts']} Reels={data['reels']} "
+        f"Duplicates={data['duplicates']} Total={data['total']}",
+        flush=True,
+    )
     try:
         OUTPUT.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile("w", encoding="utf-8", dir=OUTPUT, prefix=f"scan_{name}_",
-                               suffix=".json", delete=False) as file:
+        with NamedTemporaryFile(
+            "w", encoding="utf-8", dir=OUTPUT, prefix=f"scan_{name}_", suffix=".json", delete=False
+        ) as file:
             json.dump(data, file, ensure_ascii=False, indent=2)
             file.write("\n")
         print(f"Report={OUTPUT / Path(file.name).name}")

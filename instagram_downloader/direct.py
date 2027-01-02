@@ -1,4 +1,5 @@
 """Reuse structured media already returned to the profile. No credential export."""
+
 import json
 import re
 from collections import Counter, deque
@@ -15,9 +16,17 @@ from .media import Item, MediaError, _children, _is_album, _is_video, direct_url
 
 DEFAULT_LOOKUPS = 0
 SOURCE_TTL = 30 * 60
-JSON_TYPES = {"application/json", "application/graphql-response+json",
-              "application/x-ndjson", "application/json-seq", "application/jsonlines",
-              "text/javascript", "application/javascript", "text/plain", "application/x-javascript"}
+JSON_TYPES = {
+    "application/json",
+    "application/graphql-response+json",
+    "application/x-ndjson",
+    "application/json-seq",
+    "application/jsonlines",
+    "text/javascript",
+    "application/javascript",
+    "text/plain",
+    "application/x-javascript",
+}
 # Keep the map in the document, without modifying the page or sending the
 # same multi-megabyte script to Python on every scroll.
 INLINE_GRID = """seen => {
@@ -85,6 +94,7 @@ def response_payloads(response, content_type):
 
 class Document(HTMLParser):
     """Read declared JSON only, without running scripts or loading subresources."""
+
     def __init__(self, code):
         super().__init__()
         self.code = code
@@ -115,10 +125,18 @@ class Document(HTMLParser):
 
     def handle_data(self, data):
         if not self.reading and data.strip().lower().startswith(
-                ("try again later", "we restrict certain activity", "we limit how often",
-                 "we suspect automated behavior", "we suspect automated behaviour",
-                 "chúng tôi nghi ngờ có hành vi tự động",
-                 "hãy thử lại sau", "thử lại sau", "chúng tôi hạn chế một số hoạt động")):
+            (
+                "try again later",
+                "we restrict certain activity",
+                "we limit how often",
+                "we suspect automated behavior",
+                "we suspect automated behaviour",
+                "chúng tôi nghi ngờ có hành vi tự động",
+                "hãy thử lại sau",
+                "thử lại sau",
+                "chúng tôi hạn chế một số hoạt động",
+            )
+        ):
             raise MediaError("LIMITED")
         if self.reading == "application/json":
             for payload in payloads(data):
@@ -137,9 +155,13 @@ class Document(HTMLParser):
         except ValueError:
             return False
         parts = parsed.path.strip("/").split("/")
-        return (parsed.scheme == "https" and parsed.netloc.lower() in access.HOSTS
-                and len(parts) in (2, 3) and parts[-2] in ("reel", "reels", "p")
-                and parts[-1] == self.code)
+        return (
+            parsed.scheme == "https"
+            and parsed.netloc.lower() in access.HOSTS
+            and len(parts) in (2, 3)
+            and parts[-2] in ("reel", "reels", "p")
+            and parts[-1] == self.code
+        )
 
     def reel_metadata(self):
         # Only trust page-wide metadata when the document identifies this exact Reel.
@@ -147,8 +169,11 @@ class Document(HTMLParser):
             return []
         urls = list(self.videos)
         for node in self.linked:
-            if (isinstance(node, dict) and node.get("@type") == "VideoObject"
-                    and ("url" not in node or self.matches(node["url"]))):
+            if (
+                isinstance(node, dict)
+                and node.get("@type") == "VideoObject"
+                and ("url" not in node or self.matches(node["url"]))
+            ):
                 urls.append(node.get("contentUrl"))
         return [{"code": self.code, "video_url": url} for url in urls if direct_url(url)]
 
@@ -162,9 +187,11 @@ def complete(node, assets):
     else:
         children = [node]
     for child, asset in zip(children, assets, strict=True):
-        if not asset.video and not (child.get("media_type") == 1 or
-                                    child.get("__typename") in ("GraphImage", "XDTGraphImage") or
-                                    child.get("is_video") is False):
+        if not asset.video and not (
+            child.get("media_type") == 1
+            or child.get("__typename") in ("GraphImage", "XDTGraphImage")
+            or child.get("is_video") is False
+        ):
             return False
         # Direct videos can omit dimensions. Original dimensions sometimes refer
         # to the poster, so only apply the original-image check to photos.
@@ -234,8 +261,9 @@ class Grid:
         """Keep discovery order unless pacing alone puts cached sources at risk."""
         now = monotonic()
         ready = [item for item in items if item.code not in self.restricted and self.get(item)]
-        risk = sum(self.expiry(item) <= now + index * interval_ms / 1000
-                   for index, item in enumerate(ready, 1))
+        risk = sum(
+            self.expiry(item) <= now + index * interval_ms / 1000 for index, item in enumerate(ready, 1)
+        )
         if risk and not any(i.code in self.restricted for i in items):
             # Never move an item across a known access restriction.
             order = {item: self.expiry(item) for item in ready}
@@ -245,10 +273,13 @@ class Grid:
     def summary(self, items):
         codes = {item.code for item in items}
         ready = sum(bool(self.get(item)) for item in items if item.code not in self.restricted)
-        return {**self.stats, "items": len(codes), "matched": len(self.matched & codes),
-                "ready": ready,
-                "expired": sum(i.code in self.assets and self.expiry(i) < monotonic()
-                               for i in items)}
+        return {
+            **self.stats,
+            "items": len(codes),
+            "matched": len(self.matched & codes),
+            "ready": ready,
+            "expired": sum(i.code in self.assets and self.expiry(i) < monotonic() for i in items),
+        }
 
     def observe(self, code, node):
         """Remember evidence even if the accompanying media cannot be downloaded."""
@@ -441,9 +472,9 @@ def lookup(session, item):
         if "text/html" not in response.headers.get("content-type", ""):
             raise MediaError("UNEXPECTED_PAGE")
         body = response.text()
-        if re.search(r'challenge_required|checkpoint_required|/challenge/|/checkpoint/', body, re.I):
+        if re.search(r"challenge_required|checkpoint_required|/challenge/|/checkpoint/", body, re.I):
             raise MediaError("VERIFY")
-        if re.search(r'feedback_required|please wait a few minutes before you try again', body, re.I):
+        if re.search(r"feedback_required|please wait a few minutes before you try again", body, re.I):
             raise MediaError("LIMITED")
         doc = Document(item.code)
         doc.feed(body)
@@ -453,10 +484,15 @@ def lookup(session, item):
             assets = verified_assets(doc.nodes + metadata, item, session.grid)
         except MediaError as exc:
             if str(exc) == "NO_VIDEO_SOURCE":
-                reason = ("NO_MATCHING_NODE" if not doc.nodes else
-                          "DASH_ONLY" if any(n.get("video_dash_manifest") for n in doc.nodes) else
-                          "UNUSABLE_URL" if any(n.get("video_versions") or n.get("video_url")
-                                                for n in doc.nodes) else "NO_DIRECT_VIDEO")
+                reason = (
+                    "NO_MATCHING_NODE"
+                    if not doc.nodes
+                    else "DASH_ONLY"
+                    if any(n.get("video_dash_manifest") for n in doc.nodes)
+                    else "UNUSABLE_URL"
+                    if any(n.get("video_versions") or n.get("video_url") for n in doc.nodes)
+                    else "NO_DIRECT_VIDEO"
+                )
                 print(f"VideoLookup={reason} Matches={len(doc.nodes)}", flush=True)
             raise
         return assets

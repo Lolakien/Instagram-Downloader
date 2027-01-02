@@ -1,4 +1,5 @@
 """Session and transfer work for the desktop client, independent of Qt."""
+
 import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -100,8 +101,14 @@ class Worker(Thread):
                 self.notify("checking", index, self.known)
             self.checkpoint()
             try:
-                if storage.already_saved(job.name, item, job.root, db=history.db,
-                                         expected=expected.get(item.code, 1), video=item.code in videos):
+                if storage.already_saved(
+                    job.name,
+                    item,
+                    job.root,
+                    db=history.db,
+                    expected=expected.get(item.code, 1),
+                    video=item.code in videos,
+                ):
                     self.already += 1
                     continue
             except MediaError:
@@ -149,10 +156,18 @@ class Worker(Thread):
             if not scan.sources:
                 self.notify("queue", 0, [])
                 return 0
-        options = DownloadOptions(scan, job.limit, job.sample, job.root, repair=job.resume,
-                                  lookups=job.lookups, browser_one=job.resume and job.browser_one,
-                                  quick=job.quick, already=self.already if job.resume else 0,
-                                  known=self.known if job.resume else None)
+        options = DownloadOptions(
+            scan,
+            job.limit,
+            job.sample,
+            job.root,
+            repair=job.resume,
+            lookups=job.lookups,
+            browser_one=job.resume and job.browser_one,
+            quick=job.quick,
+            already=self.already if job.resume else 0,
+            known=self.known if job.resume else None,
+        )
         return download_profiles(session, [job.name], options)
 
     def _hold(self, session, reason):
@@ -205,8 +220,16 @@ class Worker(Thread):
             if self.stopping.is_set():
                 return "CANCELLED"
             reason = session.stop or self.reason
-            if reason in {"LIMITED", "VERIFY", "DENIED", "SIGNED_OUT", "AUTH_UNKNOWN",
-                          "UNEXPECTED_SITE", "UNEXPECTED_PAGE", "RESTRICTED_MEDIA"}:
+            if reason in {
+                "LIMITED",
+                "VERIFY",
+                "DENIED",
+                "SIGNED_OUT",
+                "AUTH_UNKNOWN",
+                "UNEXPECTED_SITE",
+                "UNEXPECTED_PAGE",
+                "RESTRICTED_MEDIA",
+            }:
                 return self._hold(session, reason)
             self.notify("done", code, self.reason)
         return "CANCELLED"

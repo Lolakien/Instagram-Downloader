@@ -75,14 +75,24 @@ class DownloadTest(unittest.TestCase):
 
     def test_invalid_inputs_never_open_browser(self):
         with patch("instagram_downloader.access.run") as run, redirect_stderr(StringIO()):
-            for args in (["--from-report", str(self.report)], ["--download", "--limit", "0", ORIGIN + "/u/"],
-                         ["--download", "--from-report", str(self.report), ORIGIN + "/u/"],
-                         ["--download", "--sample", "--limit", "1", ORIGIN + "/u/"],
-                         ["--download", ORIGIN + "/p/id/"], ["--sample", ORIGIN + "/u/"]):
+            for args in (
+                ["--from-report", str(self.report)],
+                ["--download", "--limit", "0", ORIGIN + "/u/"],
+                ["--download", "--from-report", str(self.report), ORIGIN + "/u/"],
+                ["--download", "--sample", "--limit", "1", ORIGIN + "/u/"],
+                ["--download", ORIGIN + "/p/id/"],
+                ["--sample", ORIGIN + "/u/"],
+            ):
                 with self.assertRaises(SystemExit):
                     main(args)
-            for key, value in (("status", "UNKNOWN"), ("reels_tab", "PENDING"), ("total", 999),
-                               ("profile", "../bad"), ("url", "https://other.test"), ("code", "../x")):
+            for key, value in (
+                ("status", "UNKNOWN"),
+                ("reels_tab", "PENDING"),
+                ("total", 999),
+                ("profile", "../bad"),
+                ("url", "https://other.test"),
+                ("code", "../x"),
+            ):
                 data = self.scan.report("COMPLETED")
                 (data if key in data else data["items"][0])[key] = value
                 self.report.write_text(json.dumps(data), encoding="utf-8")
@@ -139,11 +149,19 @@ class DownloadTest(unittest.TestCase):
 
     def test_report_no_rescan_counts_and_retry(self):
         options = DownloadOptions(load_for_download(self.report), sample=True, lookups=3)
-        self.http.side_effect = [media_response(PNG), media_response(MP4), media_response(MP4),
-                                 media_response(PNG)]
-        with patch("instagram_downloader.download.open_item", side_effect=[
-                [PHOTO, MOVIE], [MOVIE], MediaError("INVALID_IMAGE"), [PHOTO]]) as opened, \
-                patch("instagram_downloader.download.check_access"):
+        self.http.side_effect = [
+            media_response(PNG),
+            media_response(MP4),
+            media_response(MP4),
+            media_response(PNG),
+        ]
+        with (
+            patch(
+                "instagram_downloader.download.open_item",
+                side_effect=[[PHOTO, MOVIE], [MOVIE], MediaError("INVALID_IMAGE"), [PHOTO]],
+            ) as opened,
+            patch("instagram_downloader.download.check_access"),
+        ):
             self.assertEqual(check(self.session, ["example"], download=options), 1)
             self.assertIn("Selected=3 Saved=2 Skipped=0 Errors=1 Files=3", self.out.getvalue())
             self.assertEqual(check(self.session, ["example"], download=options), 0)
@@ -158,16 +176,20 @@ class DownloadTest(unittest.TestCase):
     def test_hard_stop_on_cdn_restriction(self):
         for status, expected in ((401, "SIGNED_OUT"), (403, "DENIED"), (429, "LIMITED")):
             self.http.return_value = media_response(b"ignored", status)
-            with patch("instagram_downloader.download.open_item", return_value=[PHOTO]) as opened, \
-                    patch("instagram_downloader.download.check_access"):
+            with (
+                patch("instagram_downloader.download.open_item", return_value=[PHOTO]) as opened,
+                patch("instagram_downloader.download.check_access"),
+            ):
                 self.assertEqual(check(self.session, ["example"], download=self.options), 2)
                 opened.assert_called_once()
                 self.assertIn(f"Stopped={expected} Remaining=4", self.out.getvalue())
 
     def test_incomplete_scan_never_starts_download(self):
         self.session.visit.side_effect = ["SIGNED_IN", "GRID_VISIBLE", "UNKNOWN"]
-        self.session.sample.return_value = ("GRID_VISIBLE", dict(
-            links=[("p", "a")], bottom=True, top=0, busy=False, reelsTab=True))
+        self.session.sample.return_value = (
+            "GRID_VISIBLE",
+            dict(links=[("p", "a")], bottom=True, top=0, busy=False, reelsTab=True),
+        )
         self.assertEqual(check(self.session, ["example"], download=DownloadOptions()), 1)
         self.assertIn("Download=NOT_STARTED", self.out.getvalue())
         self.http.assert_not_called()
