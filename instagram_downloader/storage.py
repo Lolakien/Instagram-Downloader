@@ -2,16 +2,16 @@
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
-from typing import Callable
 
 import httpx
 from PIL import Image
 
 from . import catalog
-from .verify import verify_video
 from .media import Asset, Item, MediaError, direct_url
+from .verify import verify_video
 
 ROOT = Path("downloads")
 IMAGES = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp", "AVIF": "avif"}
@@ -170,7 +170,7 @@ def file_at(profile, item, root, index):
     return path
 
 
-def already_saved(profile: str, item: Item, root: Path | None = None, *, expected=None, db=None,
+def already_saved(profile: str, item: Item, root: Path | None = None, *, expected=None, db=None, video=False,
                   on_album: Callable[[tuple[str, ...]], None] | None = None) -> bool:
     base = profile_dir(profile, root)
     if db is None:
@@ -178,7 +178,7 @@ def already_saved(profile: str, item: Item, root: Path | None = None, *, expecte
             if reader is None:
                 stored, entries, legacy = _current(base, item, None)
             else:
-                return already_saved(profile, item, root, expected=expected, db=reader, on_album=on_album)
+                return already_saved(profile, item, root, expected=expected, db=reader, video=video, on_album=on_album)
     else:
         stored, entries, legacy = _current(base, item, db)
         if expected is None:
@@ -189,6 +189,8 @@ def already_saved(profile: str, item: Item, root: Path | None = None, *, expecte
         raise MediaError("INCOMPLETE_CAROUSEL")
     catalog.verify_files(legacy or catalog.category(base, stored.reel), entries,
                          legacy=legacy is not None)
+    if len(entries) == 1 and (item.reel or video) and not entries[0].name.endswith(".mp4"):
+        raise MediaError("VIDEO_REQUIRED")
     if on_album and len(entries) > 1:
         on_album(tuple(e.legacy_name(i) if legacy else e.name for i, e in enumerate(entries, 1)))
     return True

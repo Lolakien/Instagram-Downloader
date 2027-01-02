@@ -10,11 +10,11 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from instagram_downloader.access import Session, check
+from instagram_downloader.discovery import Scan, discover
 from instagram_downloader.download import DownloadOptions
 from instagram_downloader.media import Item, MediaError
 from instagram_downloader.permalink import open_item
 from tests.media_samples import MP4, media_response, sample_png
-from instagram_downloader.discovery import Scan, discover
 
 NAV = '<a href="/direct/inbox/">Inbox</a>'
 THUMB = '<a href="/example/reel/abc/"><img width="60" height="60" alt="demo"></a>'
@@ -67,6 +67,46 @@ class BrowserTest(unittest.TestCase):
         body = self.permalinks.get(path, self.reels if path == "/example/reels/" else self.body)
         html = f"<!doctype html>{NAV}<main><header><h2>Example</h2></header>{body}</main>"
         route.fulfill(body=html, content_type="text/html; charset=utf-8")
+
+    def test_delayed_posts_and_late_tab_both_count(self):
+        self.body = """<a href="/example/p/one/"><img width="24" height="24"></a>
+        <script>setTimeout(() => document.querySelector("main").insertAdjacentHTML("beforeend",
+        '<a href="/example/p/two/"><img width="24" height="24"></a><a href="/example/reels/">Reels</a>'),450)</script>"""
+        self.reels = THUMB
+        self.assertEqual(self.session.visit("example"),"GRID_VISIBLE")
+        scan=Scan("example")
+        self.assertEqual(discover(self.session,scan,None),"COMPLETED")
+        self.assertEqual(list(scan.sources),["one","two","abc"])
+
+    def test_empty_posts_still_discovers_reels(self):
+        self.body = '<p>No posts yet</p><a href="/example/reels/">Reels</a>'
+        self.reels = THUMB
+        self.assertEqual(self.session.visit("example"),"EMPTY_WITH_REELS")
+        scan=Scan("example")
+        self.assertEqual(discover(self.session,scan,None),"COMPLETED")
+        self.assertEqual((scan.posts_tab,scan.reels_tab,list(scan.sources)),("EMPTY","COMPLETED",["abc"]))
+
+    def test_empty_reels_preserves_posts(self):
+        self.body = '<a href="/example/reels/">Reels</a><a href="/example/p/one/"><img width="20" height="20"></a>'
+        self.reels = "<p>No posts yet</p>"
+        self.assertEqual(self.session.visit("example"),"GRID_VISIBLE")
+        scan=Scan("example")
+        self.assertEqual(discover(self.session,scan,None),"COMPLETED")
+        self.assertEqual((scan.posts_tab,scan.reels_tab,list(scan.sources)),("COMPLETED","EMPTY",["one"]))
+
+    def test_browser_stops_on_background_warning(self):
+        self.permalinks["/reel/abc/"] = "<script>fetch('/graphql/query')</script>"
+        self.data={"message":"feedback_required"}
+        with self.assertRaisesRegex(MediaError,"LIMITED"):
+            open_item(self.session,Item("abc",True))
+        self.assertEqual(self.session.stop,"LIMITED")
+
+    def test_browser_waits_for_movie_after_preview(self):
+        self.permalinks["/p/abc/"] = """<script type="application/json">
+          {"code":"abc","media_type":1,"display_url":"https://img.cdninstagram.com/cover"}</script>
+          <script>setTimeout(()=>fetch('/graphql/query'),600)</script>"""
+        self.data={"code":"abc","media_type":2,"video_url":"https://video.fbcdn.net/v"}
+        self.assertTrue(open_item(self.session,Item("abc",False))[0].video)
 
     def test_login_and_grid(self):
         self.assertEqual(self.session.visit(), "SIGNED_IN")

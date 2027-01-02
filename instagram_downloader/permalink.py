@@ -1,12 +1,11 @@
 """Resolve the requested post using only the page opened in the signed-in browser."""
-import json
 from time import monotonic
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error
 
 from . import access
-from .direct import verified_assets
+from .direct import payloads, response_payloads, verified_assets, warning_status
 from .media import Asset, Item, MediaError, matching_nodes
 
 MEDIA_WAIT = 12
@@ -75,15 +74,21 @@ def check_access(session: access.Session, item: Item) -> None:
         raise MediaError("AUTH_UNKNOWN")
 
 
-def _page_data(request, code: str):
+def _matching(session, payload, code):
+    if warning := warning_status(payload):
+        session.stop = warning
+        raise MediaError(warning)
+    yield from matching_nodes(payload, code)
+
+
+def _page_data(session, request, code: str):
     # requestfinished fires only after the page's own response is complete.
     try:
         response = request.response()
         if not response or response.status != 200:
             return
-        if "application/json" not in response.headers.get("content-type", "").lower():
-            return
-        yield from matching_nodes(response.json(), code)
+        for payload in response_payloads(response, response.headers.get("content-type", "")):
+            yield from _matching(session, payload, code)
     except (ValueError, Error, RecursionError):
         return
 
@@ -93,14 +98,11 @@ def open_item(session: access.Session, item: Item) -> list[Asset]:
         raise MediaError(session.stop or "BROWSER_CLOSED")
     page = session.page
     session.checking_profile = True
+    session.inflight.clear()
     pending = []
 
     def finished(request):
-        if request.resource_type not in ("fetch", "xhr"):
-            return
-        u = urlsplit(request.url)
-        if (u.scheme == "https" and u.netloc in access.HOSTS
-                and u.path.startswith(("/graphql/", "/api/graphql", "/api/v1/media/"))):
+        if access.data_request(request):
             pending.append(request)
 
     page.on("requestfinished", finished)
@@ -115,41 +117,51 @@ def open_item(session: access.Session, item: Item) -> list[Asset]:
                               429: "LIMITED"}.get(response.status, "NETWORK_ERROR"))
         deadline = monotonic() + MEDIA_WAIT
         nodes = []
-        inline_read = False
+        inline_seen = set()
         last_error = "AUTH_UNKNOWN"
         while monotonic() < deadline:
             session.checkpoint(pause=False)
             flags = _check_page(session, item)
+            while pending:
+                nodes.extend(_page_data(session, pending.pop(), item.code))
             if flags.get("auth"):
-                if not inline_read:
-                    for raw in page.evaluate(INLINE, item.code):
-                        try:
-                            nodes.extend(matching_nodes(json.loads(raw), item.code))
-                        except (ValueError, RecursionError):
-                            continue
-                    inline_read = True
-                while pending:
-                    nodes.extend(_page_data(pending.pop(), item.code))
+                for raw in page.evaluate(INLINE, item.code):
+                    if raw in inline_seen:
+                        continue
+                    inline_seen.add(raw)
+                    for payload in payloads(raw):
+                        nodes.extend(_matching(session, payload, item.code))
                 if session.stop:
                     raise MediaError(session.stop)
                 try:
-                    assets = verified_assets(nodes, item)
+                    assets = verified_assets(nodes, item, session.grid)
                 except MediaError as exc:
                     last_error = str(exc)
-                    if last_error in ("RESTRICTED_MEDIA", "IMAGE_PREVIEW_ONLY"):
+                    if last_error == "RESTRICTED_MEDIA":
                         raise
                 else:
                     check_access(session, item)
-                    return assets
+                    if not session.inflight and not pending:
+                        return assets
+                    last_error = "DEFERRED"
             else:
                 last_error = "AUTH_UNKNOWN"
             page.wait_for_timeout(500)
 
         check_access(session, item)
+        while pending:
+            nodes.extend(_page_data(session, pending.pop(), item.code))
+        if session.inflight:
+            raise MediaError("DEFERRED")
+        if nodes:
+            try:
+                return verified_assets(nodes, item, session.grid)
+            except MediaError as exc:
+                last_error = str(exc)
         if last_error in ("NO_MEDIA", "NO_VIDEO_SOURCE", "AUTH_UNKNOWN"):
             single = page.evaluate(SINGLE, item.code)
             if single:
-                return verified_assets(nodes + [single], item)
+                return verified_assets(nodes + [single], item, session.grid)
         raise MediaError(last_error)
     finally:
         page.remove_listener("requestfinished", finished)

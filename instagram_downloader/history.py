@@ -4,9 +4,9 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from . import discovery, storage
-from .catalog import ensure_schema, exists, remember
-from .media import MediaError
+from .catalog import add_items, ensure_schema, exists, remember
 from .discovery import Scan
+from .media import MediaError
 from .profiles import InputError
 
 
@@ -21,10 +21,7 @@ class History:
         if not rows:
             return
         with self.db:
-            self.db.executemany(
-                """INSERT INTO items(code, reel) VALUES(?, ?)
-                   ON CONFLICT(code) DO UPDATE SET reel=1
-                   WHERE excluded.reel=1 AND items.reel=0""", rows)
+            add_items(self.db, rows)
 
     def remember(self, expected, sources):
         changes = [(k, n) for k, n in expected.items()

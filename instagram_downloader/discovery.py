@@ -8,13 +8,13 @@ from typing import TYPE_CHECKING
 
 from playwright.sync_api import Error
 
-from .profiles import InputError, ORIGIN, username
+from .profiles import ORIGIN, InputError, username
 
 if TYPE_CHECKING:
     from .access import Session
 
 INTERVAL_MS = 1000
-BOTTOM_CHECKS = 3
+BOTTOM_CHECKS = 6
 STALL_CHECKS = 20
 OUTPUT = Path("local/scans")
 
@@ -25,11 +25,19 @@ class Scan:
     sources: dict[str, set[tuple[str, str]]] = field(default_factory=dict)
     scrolls: int = 0
     reels_tab: str = "NOT_SEEN"
+    posts_tab: str = "NOT_STARTED"
 
     def collect(self, links, tab: str) -> None:
         # A tile retained across frames is not a new occurrence.
         for route, code in links:
             self.sources.setdefault(code, set()).add((tab, route))
+
+    def observe(self, session, links, tab):
+        self.collect(links, tab)
+        if session.history is not None:
+            session.history.add(links, tab)
+            if session.grid is not None:
+                session.history.remember(session.grid.expected, self.sources)
 
     def report(self, status: str) -> dict:
         items = []
@@ -42,7 +50,8 @@ class Scan:
             items.append({"code": code, "type": "Reel" if reel else "Post",
                           "url": f"{ORIGIN}/{route}/{code}/",
                           "sources": [list(source) for source in sorted(sources)]})
-        return {"profile": self.name, "status": status, "reels_tab": self.reels_tab,
+        return {"profile": self.name, "status": status, "posts_tab": self.posts_tab,
+                "reels_tab": self.reels_tab,
                 "scrolls": self.scrolls, "posts": len(items) - reels, "reels": reels,
                 "duplicates": duplicates, "total": len(items), "items": items}
 
@@ -64,15 +73,16 @@ def _load_report(path: Path, *, completed: bool, legacy_only=False) -> Scan:
         name = data["profile"]
         if not isinstance(name, str) or username(f"{ORIGIN}/{name}/") != name:
             raise ValueError
-        allowed = ("UNKNOWN", "STALLED", "SCROLL_LIMIT", "NETWORK_ERROR", "BROWSER_CLOSED", "CANCELLED")
+        allowed = ("INCOMPLETE", "END_UNCONFIRMED", "UNKNOWN", "STALLED", "SCROLL_LIMIT", "NETWORK_ERROR", "BROWSER_CLOSED", "CANCELLED")
         if completed:
-            if data["status"] != "COMPLETED" or data["reels_tab"] not in ("COMPLETED", "NOT_SEEN"):
+            if data["status"] != "COMPLETED" or data["reels_tab"] not in ("COMPLETED", "NOT_SEEN", "EMPTY"):
                 raise InputError("Chỉ tải từ báo cáo đã quét xong Profile (Scan=COMPLETED).")
-        elif data["status"] not in allowed or data["reels_tab"] not in ("OPENED", data["status"]):
+        elif data["status"] not in allowed or data["reels_tab"] not in ("OPENED", data["status"], "END_UNCONFIRMED"):
             raise InputError("Cần báo cáo đã quét xong Posts và dừng tại tab Reels.")
         if not isinstance(data["items"], list):
             raise ValueError
-        scan = Scan(name, reels_tab=data["reels_tab"])
+        posts = "EMPTY" if data.get("posts_tab") == "EMPTY" else "COMPLETED"
+        scan = Scan(name, reels_tab=data["reels_tab"], posts_tab=posts)
         for item in data["items"]:
             code = item["code"]
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", code) or code in scan.sources:
@@ -105,47 +115,50 @@ def _load_report(path: Path, *, completed: bool, legacy_only=False) -> Scan:
 
 
 def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> str:
+    """Wait for a quiet bottom. A pending request or failed page is never an end."""
     previous = None
-    stable = stalled = loading = 0
+    quiet = idle = 0
     seen = set()
     while True:
         session.checkpoint()
         advance = limit is None or scan.scrolls < limit
         status, frame = session.sample(scan.name, tab == "Reels", advance)
+        if status == "EMPTY_WITH_REELS" and tab == "Posts":
+            scan.reels_tab = "PENDING"
+            if seen or frame.get("data_failed"):
+                return "END_UNCONFIRMED"
+            if not frame.get("inflight") and not frame.get("busy"):
+                return "EMPTY"
+            status = "LOADING"
         if status == "LOADING":
-            # A virtualized grid may briefly remove every tile while loading.
-            loading += 1
-            if loading >= STALL_CHECKS:
+            quiet = 0
+            idle += 1
+            if idle >= STALL_CHECKS:
                 return "STALLED"
-            stable = 0
             session.page.wait_for_timeout(INTERVAL_MS)
             continue
         if status != "GRID_VISIBLE":
-            return status
-        loading = 0
+            return "END_UNCONFIRMED" if status == "EMPTY" and seen else status
         if tab == "Posts" and frame["reelsTab"]:
             scan.reels_tab = "PENDING"
         links = frame["links"]
-        scan.collect(links, tab)
-        if getattr(session, "history", None) is not None:
-            session.history.add(links, tab)
-            if getattr(session, "grid", None) is not None:
-                session.history.remember(session.grid.expected, scan.sources)
+        scan.observe(session, links, tab)
         before = len(seen)
         seen.update(code for _, code in links)
-        position = (frame["top"], frame["bottom"], len(seen))
-        if previous is None or len(seen) != before or previous[0] != position[0]:
+        position = (frame["top"], frame["bottom"], frame.get("height"), len(seen),
+                    frame.get("activity"), scan.reels_tab, tuple(map(tuple, links)))
+        moved = previous is None or previous[0] != position[0]
+        if moved or len(seen) != before:
             session.notify("scanning", tab, scan.scrolls, len(scan.sources))
             print(f"Tab={tab} Scroll={scan.scrolls} Discovered={len(scan.sources)}", flush=True)
-        stalled = stalled + 1 if position == previous else 0
-        if frame["bottom"] and not frame["busy"] and position == previous:
-            stable += 1
-            if stable >= BOTTOM_CHECKS:
-                return "COMPLETED"
-        else:
-            stable = 0
-        if stalled >= STALL_CHECKS:
-            return "STALLED"
+        idle = 0 if moved or len(seen) != before else idle + 1
+        settled = (frame["bottom"] and position == previous and not frame["busy"]
+                   and not frame.get("inflight") and not frame.get("has_more"))
+        quiet = quiet + 1 if settled else 0
+        if quiet >= BOTTOM_CHECKS:
+            return "END_UNCONFIRMED" if frame.get("data_failed") else "COMPLETED"
+        if idle >= STALL_CHECKS:
+            return "END_UNCONFIRMED" if frame["bottom"] and not frame["busy"] else "STALLED"
         if not frame["bottom"] and not frame["busy"]:
             if not advance:
                 return "SCROLL_LIMIT"
@@ -155,9 +168,12 @@ def scan_grid(session: "Session", scan: Scan, tab: str, limit: int | None) -> st
 
 
 def discover(session: "Session", scan: Scan, limit: int | None) -> str:
-    status = scan_grid(session, scan, "Posts", limit)
-    if status != "COMPLETED" or scan.reels_tab != "PENDING":
-        return status
+    scan.posts_tab = "OPENED"
+    scan.posts_tab = scan_grid(session, scan, "Posts", limit)
+    if scan.posts_tab == "END_UNCONFIRMED":
+        return "INCOMPLETE"
+    if scan.posts_tab not in ("COMPLETED", "EMPTY") or scan.reels_tab != "PENDING":
+        return scan.posts_tab
     if limit is not None and scan.scrolls >= limit:
         return "SCROLL_LIMIT"
     return discover_reels(session, scan, limit)
@@ -173,7 +189,9 @@ def discover_reels(session: "Session", scan: Scan, limit: int | None) -> str:
     if status == "GRID_VISIBLE":
         status = scan_grid(session, scan, "Reels", limit)
     scan.reels_tab = status
-    return status
+    if status == "EMPTY" and scan.sources:
+        return "COMPLETED"
+    return "INCOMPLETE" if status == "END_UNCONFIRMED" else status
 
 
 def scan_profile(session: "Session", name: str, limit: int | None = None, *, resume: Scan | None = None) -> str:
@@ -194,10 +212,12 @@ def scan_and_report(session: "Session", scan: Scan, limit: int | None = None, *,
     except KeyboardInterrupt:
         status = "CANCELLED"
 
+    if scan.posts_tab == "OPENED":
+        scan.posts_tab = status
     data = scan.report(status)
     if getattr(session, "history", None) is not None:
         data["profile_history"] = True
-    print(f"Scan={status} ReelsTab={scan.reels_tab} Posts={data['posts']} Reels={data['reels']} "
+    print(f"Scan={status} PostsTab={scan.posts_tab} ReelsTab={scan.reels_tab} Posts={data['posts']} Reels={data['reels']} "
           f"Duplicates={data['duplicates']} Total={data['total']}", flush=True)
     try:
         OUTPUT.mkdir(parents=True, exist_ok=True)

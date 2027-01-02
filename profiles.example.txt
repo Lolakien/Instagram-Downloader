@@ -1,3 +1,1 @@
-# Replace with profile URLs you have permission to check, one per line.
-https://www.instagram.com/example.one/
-https://www.instagram.com/example_two/
+# One permitted Instagram profile URL per line. Lines starting with # are ignored.

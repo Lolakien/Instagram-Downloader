@@ -32,6 +32,29 @@ INLINE_GRID = """seen => {
 }"""
 
 
+WARNINGS = {
+    "feedback_required": "LIMITED",
+    "rate_limit_error": "LIMITED",
+    "challenge_required": "VERIFY",
+    "checkpoint_required": "VERIFY",
+    "login_required": "SIGNED_OUT",
+}
+
+
+def warning_status(payload):
+    """Look only at structured server messages, never captions or unrelated text."""
+    if isinstance(payload, list):
+        return next((status for part in payload if (status := warning_status(part))), None)
+    if isinstance(payload, dict):
+        message = payload.get("message")
+        if isinstance(message, str) and message in WARNINGS:
+            return WARNINGS[message]
+        for key in ("errors", "error", "data"):
+            if key in payload and (status := warning_status(payload[key])):
+                return status
+    return None
+
+
 def payloads(raw):
     """Instagram may send a prefixed object or a sequence of JSON lines."""
     text = raw.strip().lstrip("\ufeff").removeprefix("for (;;);").lstrip()
@@ -97,8 +120,10 @@ class Document(HTMLParser):
                  "chúng tôi nghi ngờ có hành vi tự động",
                  "hãy thử lại sau", "thử lại sau", "chúng tôi hạn chế một số hoạt động")):
             raise MediaError("LIMITED")
-        if self.reading == "application/json" and self.code in data:
+        if self.reading == "application/json":
             for payload in payloads(data):
+                if warning := warning_status(payload):
+                    raise MediaError(warning)
                 self.nodes.extend(matching_nodes(payload, self.code))
         if self.reading == "application/ld+json":
             for payload in payloads(data):
@@ -163,18 +188,24 @@ def complete(node, assets):
     return True
 
 
-def verified_assets(nodes, item):
+def verified_assets(nodes, item, grid=None):
     """Apply the same image and album rules to both permalink paths."""
-    assets = resolve(nodes, item)
+    matches = list(matching_nodes(nodes, item.code))
+    if grid is not None:
+        for node in matches:
+            grid.observe(item.code, node)
+    assets = resolve(matches, item)
     if len(assets) == 1 and assets[0].video:
         return assets
-    for node in matching_nodes(nodes, item.code):
+    for node in matches:
         try:
             candidate = resolve([node], item)
         except MediaError:
             continue
         if candidate == assets and complete(node, candidate):
             return assets
+    if len(assets) > 1 and not any(_children(n)[1] for n in matches if _is_album(n)):
+        raise MediaError("CAROUSEL_COUNT_UNKNOWN")
     raise MediaError("INCOMPLETE_CAROUSEL" if len(assets) > 1 else "IMAGE_PREVIEW_ONLY")
 
 
@@ -184,9 +215,11 @@ class Grid:
         self.assets = {}
         self.restricted = set()
         self.pending = deque(maxlen=64)
+        self.more_after = set()
         self.document = None
         self.seen = None
         self.expected = {}
+        self.declared = {}
         self.videos = set()
         self.matched = set()
         self.previews = set()
@@ -217,6 +250,39 @@ class Grid:
                 "expired": sum(i.code in self.assets and self.expiry(i) < monotonic()
                                for i in items)}
 
+    def observe(self, code, node):
+        """Remember evidence even if the accompanying media cannot be downloaded."""
+        if _is_album(node):
+            children, count = _children(node)
+            self.expected[code] = max(self.expected.get(code, 2), count, len(children))
+            self.declared[code] = max(self.declared.get(code, 0), count)
+        elif _is_video(node):
+            self.videos.add(code)
+
+    def observe_pagination(self, node):
+        """Associate pagination only with the last media ID of its own page."""
+        page = node.get("page_info")
+        edges = node.get("edges")
+        if isinstance(page, dict) and isinstance(edges, list) and edges:
+            edge = edges[-1]
+            last = edge.get("node") if isinstance(edge, dict) else None
+            more = page.get("has_next_page")
+        else:
+            items = node.get("items")
+            if not isinstance(items, list) or not items:
+                return
+            last, more = items[-1], node.get("more_available")
+        if isinstance(last, dict) and isinstance(last.get("media"), dict):
+            last = last["media"]
+        if not isinstance(last, dict) or not isinstance(more, bool):
+            return
+        code = last.get("shortcode") or last.get("code")
+        if isinstance(code, str):
+            if more:
+                self.more_after.add(code)
+            else:
+                self.more_after.discard(code)
+
     def capture(self, payload):
         self.stats["payloads"] += 1
         stack = [payload]
@@ -228,6 +294,8 @@ class Grid:
             if not isinstance(node, dict):
                 continue
             stack.extend(v for v in node.values() if isinstance(v, (list, dict)))
+            if "page_info" in node or "more_available" in node:
+                self.observe_pagination(node)
             # Relay may wrap a structured response in a JSON string.
             for key in ("__bbox", "result", "payload", "data"):
                 raw = node.get(key)
@@ -239,11 +307,7 @@ class Grid:
             self.matched.add(code)
             if node.get("video_dash_manifest"):
                 self.segmented.add(code)
-            if _is_album(node):
-                children, count = _children(node)
-                self.expected[code] = max(self.expected.get(code, 2), count, len(children))
-            elif _is_video(node):
-                self.videos.add(code)
+            self.observe(code, node)
             try:
                 assets = resolve([node], Item(code, False))
             except MediaError as exc:
@@ -276,6 +340,8 @@ class Grid:
         if entry and monotonic() - entry[1] > SOURCE_TTL:
             return "SOURCE_EXPIRED"
         if item.code in self.expected:
+            if self.declared.get(item.code) == 0:
+                return "CAROUSEL_COUNT_UNKNOWN"
             return "INCOMPLETE_CAROUSEL"
         if item.code not in self.matched:
             return "NO_MATCHING_NODE"
@@ -288,14 +354,11 @@ class Grid:
         return "NO_MEDIA"
 
     def finished(self, request):
-        if request.resource_type in ("fetch", "xhr"):
-            u = urlsplit(request.url)
-            if (u.scheme == "https" and (u.netloc in access.HOSTS or u.netloc == "i.instagram.com")
-                    and (u.path == "/graphql" or u.path.startswith(("/graphql/", "/api/")))):
-                self.stats["responses"] += 1
-                if len(self.pending) == self.pending.maxlen:
-                    self.stats["dropped"] += 1
-                self.pending.append(request)
+        if access.data_request(request):
+            self.stats["responses"] += 1
+            if len(self.pending) == self.pending.maxlen:
+                self.stats["dropped"] += 1
+            self.pending.append(request)
 
     def release_document(self):
         if self.seen is not None:
@@ -307,12 +370,15 @@ class Grid:
 
     def drain(self, page):
         if self.document != page.url or self.seen is None:
+            self.more_after.clear()
             self.release_document()
             self.document = page.url
             self.seen = page.evaluate_handle("() => new WeakMap()")
         for raw in page.evaluate(INLINE_GRID, self.seen) or ():
             self.stats["inline"] += 1
             for payload in payloads(raw):
+                if warning := warning_status(payload):
+                    return warning
                 self.capture(payload)
         while self.pending:
             request = self.pending.popleft()
@@ -325,14 +391,8 @@ class Grid:
                 parsed = False
                 for payload in response_payloads(response, content_type):
                     parsed = True
-                    if isinstance(payload, dict):
-                        message = payload.get("message")
-                        if message in ("feedback_required", "rate_limit_error"):
-                            return "LIMITED"
-                        if message in ("challenge_required", "checkpoint_required"):
-                            return "VERIFY"
-                        if message == "login_required":
-                            return "SIGNED_OUT"
+                    if warning := warning_status(payload):
+                        return warning
                     self.capture(payload)
                 self.stats["parsed" if parsed else "unparsed"] += 1
             except (Error, ValueError, RecursionError):
@@ -390,7 +450,7 @@ def lookup(session, item):
         doc.close()
         metadata = doc.reel_metadata() if item.reel else []
         try:
-            assets = verified_assets(doc.nodes + metadata, item)
+            assets = verified_assets(doc.nodes + metadata, item, session.grid)
         except MediaError as exc:
             if str(exc) == "NO_VIDEO_SOURCE":
                 reason = ("NO_MATCHING_NODE" if not doc.nodes else
@@ -414,9 +474,4 @@ def open_item(session, item):
     if session.requests["lookups"] >= session.lookup_limit:
         raise MediaError("DEFERRED")
     session.requests["lookups"] += 1
-    assets = lookup(session, item)
-    if len(assets) < grid.expected.get(item.code, 1):
-        raise MediaError("INCOMPLETE_CAROUSEL")
-    if item.code in grid.videos and len(assets) == 1 and not assets[0].video:
-        raise MediaError("NO_VIDEO_SOURCE")
-    return assets
+    return lookup(session, item)

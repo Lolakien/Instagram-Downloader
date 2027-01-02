@@ -9,7 +9,6 @@ from unittest.mock import Mock, patch
 from instagram_downloader import access, direct, download, permalink, storage
 from instagram_downloader.discovery import Scan
 from instagram_downloader.media import Item, MediaError
-
 from tests.media_samples import PNG, media_response
 
 
@@ -46,7 +45,8 @@ class Instagram(unittest.TestCase):
             if s == permalink.INLINE
             else {"auth": True}
         )
-        self.batch(browser_one=True)
+        with patch.object(permalink, "MEDIA_WAIT", 0.05):
+            self.batch(browser_one=True)
         self.assertFalse(
             storage.already_saved("demo", self.item, self.output),
             "One image marked a known three-part album complete",

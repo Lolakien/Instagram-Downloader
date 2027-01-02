@@ -39,6 +39,7 @@ MP4 = b64decode(
 def sample_png(width, height):
     """Create a lossless, solid-color image with the advertised dimensions."""
     from io import BytesIO
+
     from PIL import Image
     data = BytesIO()
     Image.new("L", (width, height), 128).save(data, format="PNG")

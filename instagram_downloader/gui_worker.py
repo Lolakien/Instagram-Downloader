@@ -8,12 +8,12 @@ from threading import Event, Thread
 from playwright.sync_api import Error
 
 from . import catalog, storage
-from .access import STOP, Session, browser_session, state
+from .access import SCANNABLE, STOP, Session, browser_session, state
 from .direct import DEFAULT_LOOKUPS, collect_grid
 from .discovery import Scan, scan_and_report
 from .download import DownloadOptions, download_profiles, select
-from .media import MediaError
 from .history import profile_history
+from .media import MediaError
 
 
 @dataclass(frozen=True)
@@ -93,6 +93,7 @@ class Worker(Thread):
         pending = {}
         self.known, self.already = len(scan.sources), 0
         expected = catalog.expectations(history.db)
+        videos = catalog.video_codes(history.db)
         cap = 1 if job.browser_one else job.limit
         for index, item in enumerate(select(scan, DownloadOptions()), 1):
             if index % 100 == 0:
@@ -100,7 +101,7 @@ class Worker(Thread):
             self.checkpoint()
             try:
                 if storage.already_saved(job.name, item, job.root, db=history.db,
-                                         expected=expected.get(item.code, 1)):
+                                         expected=expected.get(item.code, 1), video=item.code in videos):
                     self.already += 1
                     continue
             except MediaError:
@@ -132,7 +133,7 @@ class Worker(Thread):
             with collect_grid(session, job.name):
                 status = session.visit(job.name)
                 self.notify("access", status)
-                if status == "GRID_VISIBLE":
+                if status in SCANNABLE:
                     status = scan_and_report(session, Scan(job.name))
             self.notify("requests", dict(session.requests), 0)
             if status == "COMPLETED":

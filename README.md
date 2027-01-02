@@ -4,7 +4,25 @@
 
 Nhập URL Profile một lần để quét lưới chính và tab Reels, gộp các mã bài trùng rồi tải từng bài trong cùng phiên Chromium. Chỉ sử dụng với nội dung bạn có quyền truy cập, tự động hóa và tải xuống.
 
-## Bản 0.8.0 · `fix/download-integrity`
+## Kiểm thử từ dữ liệu trống · 0.9.0
+
+Trên Windows, giải nén bản mới vào thư mục riêng rồi nhấp đúp **Start-Clean-Test.cmd**. Cần Python 3.11 trở lên. Lần đầu, trình khởi chạy tạo môi trường .venv nếu thiếu và cài những thành phần cần thiết. Nếu đã có môi trường ảo với các phụ thuộc và Chromium, bạn cũng có thể chạy trực tiếp trong PowerShell.
+
+```powershell
+python -m instagram_downloader.gui --clean-test
+```
+
+- Mỗi lần mở **Clean test** tạo một thư mục mới trong `local/clean-tests/run-…/`. Ứng dụng mở với URL trống, số đếm bằng 0, chưa đăng nhập. Thư mục đích cố định ở `downloads` bên trong lượt thử. Báo cáo quét và tải nằm trong `local/scans` và `local/runs` của riêng lượt đó.
+- Không đọc hoặc sửa cấu hình người dùng, lịch sử SQLite, báo cáo hay thư mục tải của bản thông thường. File đã tải trong các lượt thử trước vẫn còn trên đĩa. Muốn tiếp tục cùng bộ dữ liệu trong Clean test, dùng **Resume** trước khi đóng app. Để kiểm tra Resume qua nhiều lần khởi động, dùng chế độ thông thường trong một thư mục riêng.
+- **Scan only** dùng để kiểm tra số mục của từng tab. **Scan & Download** tải lần lượt. **Quick test** chỉ lấy tối đa ba bài trên màn hình đầu và lưu mã đã chọn vào lịch sử, kể cả mục Pending. Quick test không xác nhận đã quét hết Profile.
+- **Stop** giữ cửa sổ Chromium. Chỉ **Log out** hoặc đóng ứng dụng mới chủ động kết thúc phiên. Nếu thấy cảnh báo tài khoản, dừng thao tác và kiểm tra Chromium.
+
+## Quét và kiểm tra file
+
+- Posts và Reels có trạng thái riêng. Nếu Posts trống nhưng có liên kết Reels đã xác nhận, ứng dụng tiếp tục quét Reels. Nếu Reels trống, các bài hợp lệ từ Posts vẫn được đưa vào hàng đợi.
+- Bộ quét kiểm tra thay đổi trên lưới, tín hiệu đang tải, các yêu cầu dữ liệu và dấu hiệu còn trang sau. Khi chưa xác nhận được điểm cuối, xem `posts_tab`, `reels_tab` và `status` trong Scan report. Kết quả chỉ phản ánh dữ liệu quan sát được từ trang.
+- Ảnh cũ cùng mã không được tính đủ cho Reel. Chỉ thay file khi đã tải và xác minh đủ dữ liệu mới. Số slide thấy trong Lookup hoặc Browser (1) được ghi nhớ ngay cả khi bài chưa đủ nguồn.
+- Browser (1) tiếp tục chờ nguồn đầy đủ nếu mới thấy ảnh xem trước. Khi phát hiện cảnh báo từ phản hồi nền, ứng dụng dừng và giữ Chromium để kiểm tra.
 
 - Giữ cấu trúc file phẳng trong Posts và Reels. CSDL tự bổ sung số mục đã xác nhận của album. Lần quét mới nhận diện thêm slide sẽ kiểm tra lại bài cũ. Chỉ cập nhật khi có bộ file đầy đủ. Giữ các slide giống hệt, sao lưu bản cần thay vào `.backup-*`. Khi đã biết album có nhiều file, một ảnh riêng lẻ không đủ để ghi nhận hoàn tất.
 - Grid, Lookup và Browser (1) cùng kiểm tra thông tin loại bài và chất lượng. Ảnh thiếu bằng chứng nguồn có thể vào Pending. `IMAGE_SIZE_MISMATCH` nghĩa là kích thước ảnh giải mã khác thông tin ứng viên. `VIDEO_VERIFY_FAILED` cần kiểm tra FFmpeg và file.
@@ -33,7 +51,7 @@ Mỗi ID trong lượt tải thuộc một nhóm khi kết thúc. **Selected = S
 Dùng PowerShell trong thư mục chứa các dự án. Cần Git và Python 3.11 trở lên.
 
 ```powershell
-git clone --branch fix/download-integrity https://github.com/Lolakien/Instagram-Downloader.git
+git clone --branch fix/scan-and-clean-test https://github.com/Lolakien/Instagram-Downloader.git
 Set-Location Instagram-Downloader
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
@@ -41,7 +59,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -m playwright install chromium
 ```
 
-Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch fix/download-integrity` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
+Nếu mở PowerShell mới, vào lại thư mục dự án rồi gán lại biến `$python` như trên. Nếu đã clone trước đó, chạy `git fetch origin` và `git switch fix/scan-and-clean-test` trong kho hiện có, rồi cài từ bước tạo môi trường ảo.
 
 ## Mở giao diện
 
@@ -49,8 +67,8 @@ Nếu đã có dự án và đang dùng PowerShell trong `.venv`, chạy các l�
 
 ```powershell
 git fetch origin
-git switch fix/download-integrity
-git pull --ff-only origin fix/download-integrity
+git switch fix/scan-and-clean-test
+git pull --ff-only origin fix/scan-and-clean-test
 python -m pip install -e ".[gui]"
 python -m instagram_downloader.gui
 ```
@@ -180,6 +198,7 @@ Mỗi lần chạy lệnh cần đăng nhập lại. Khi chạy với URL Profil
 | `SOURCE_EXPIRED` | Nguồn tạm đã quá 30 phút. Bài vẫn ở Pending. |
 | `MEDIA_NETWORK_ERROR` | Lỗi kết nối khi tải file. Ứng dụng không tự tải lại file đó. |
 | `NO_MEDIA`, `NO_VIDEO_SOURCE` | Không tìm thấy nguồn file trực tiếp của đúng bài. Kiểm tra loại bài và log. |
+| `CAROUSEL_COUNT_UNKNOWN` | Đã nhận diện album nhưng chưa xác nhận được tổng số slide. Bài vẫn ở Pending. |
 | `INCOMPLETE_CAROUSEL` | Thiếu dữ liệu của ít nhất một phần trong bài nhiều mục. Chưa ghi nhận bài hoàn tất. |
 | `INVALID_IMAGE`, `INVALID_VIDEO`, `PARTIAL_MEDIA` | Dữ liệu không qua kiểm tra. Ứng dụng bỏ phần tạm. |
 | `OUTPUT_CONFLICT` | File có sẵn hoặc thông tin xác minh không khớp. Kiểm tra file, lịch sử và thư mục cũ nếu có trước khi tải lại. |
@@ -219,7 +238,9 @@ python -m instagram_downloader --scan --max-scrolls 3 $profileUrl
 
 | Kết quả | Cách đọc |
 | --- | --- |
-| `Scan=COMPLETED` | Đã ở cuối mỗi lưới nhận diện được, không thấy chỉ báo đang tải và không có thêm mã mới qua 3 lần kiểm tra liên tiếp. Trang tải chậm hoặc thay đổi bố cục vẫn có thể làm thiếu bài. |
+| `Scan=COMPLETED` | Đã ở cuối mỗi lưới nhận diện được, không thấy chỉ báo đang tải và không thấy thay đổi qua 6 lần kiểm tra liên tiếp cách nhau 1 giây. Trang tải chậm hoặc thay đổi bố cục vẫn có thể làm thiếu bài. |
+| `Scan=INCOMPLETE` | Chưa xác nhận được điểm cuối của một tab. Ứng dụng giữ phần đã quét và chưa tự tải. |
+| `PostsTab=END_UNCONFIRMED` hoặc `ReelsTab=END_UNCONFIRMED` | Có dấu hiệu còn dữ liệu, lỗi phản hồi hoặc hoạt động chưa ổn định. |
 | `ReelsTab=NOT_SEEN` | Không thấy liên kết tab Reels. Chỉ quét lưới chính, có thể thiếu Reel đăng riêng. |
 | `ReelsTab=PENDING` | Đã thấy liên kết tab Reels nhưng chưa mở tab. |
 | `Scan=SCROLL_LIMIT` | Đã dùng hết số lần cuộn cho phép của Profile trước khi quét xong. |
@@ -250,7 +271,7 @@ if (!(Test-Path .\local\profiles.txt)) {
 notepad .\local\profiles.txt
 ```
 
-Thay các ví dụ và lưu file UTF-8, mỗi dòng một URL. Chạy tiếp sau khi lưu.
+Nhập URL và lưu file UTF-8, mỗi dòng một URL. Chạy tiếp sau khi lưu.
 
 ```powershell
 & $python -m instagram_downloader --validate-only --input .\local\profiles.txt

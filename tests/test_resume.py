@@ -9,7 +9,7 @@ from unittest.mock import Mock, call, patch
 from instagram_downloader.__main__ import main
 from instagram_downloader.access import Session, check, state
 from instagram_downloader.discovery import Scan, load_for_reels
-from instagram_downloader.profiles import InputError, ORIGIN
+from instagram_downloader.profiles import ORIGIN, InputError
 
 
 class ResumeTest(unittest.TestCase):

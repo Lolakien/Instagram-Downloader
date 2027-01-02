@@ -44,11 +44,11 @@ class DiscoveryTest(unittest.TestCase):
         self.session.sample.side_effect = [
             frame("a", bottom=False, reels=True), frame("b", top=50, busy=True),
             frame("b", top=50), frame("b", top=50),
-            *[frame("c", top=50)] * 4, *[frame("a", "d")] * 4,
+            *[frame("c", top=50)] * 7, *[frame("a", "d")] * 7,
         ]
         self.assertEqual(scan_profile(self.session, "example"), "COMPLETED")
         self.session.visit.assert_called_once_with("example", reels=True)
-        self.assertEqual(self.session.page.wait_for_timeout.call_args_list, [call(1000)] * 10)
+        self.assertEqual(self.session.page.wait_for_timeout.call_args_list, [call(1000)] * 16)
         data = self.report()
         self.assertEqual(data["scrolls"], 1)
         self.assertEqual(data["duplicates"], 1)
@@ -59,7 +59,7 @@ class DiscoveryTest(unittest.TestCase):
     def test_no_reels_link_no_extra_visit(self):
         self.session.sample.return_value = frame("a")
         self.assertEqual(discover(self.session, self.scan, None), "COMPLETED")
-        self.assertEqual(self.session.sample.call_count, 4)
+        self.assertEqual(self.session.sample.call_count, 7)
         self.session.visit.assert_not_called()
 
     def test_limit_captures_last_frame(self):
@@ -68,6 +68,27 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(self.session.sample.call_args_list,
                          [call("example", False, True), call("example", False, False)])
         self.assertEqual(self.report()["total"], 2)
+
+    def test_unconfirmed_bottom_keeps_partial_ids_without_claiming_completion(self):
+        for flag in ("inflight", "data_failed", "has_more"):
+            with self.subTest(flag=flag):
+                scan = Scan("example")
+                status, data = frame("post")
+                self.session.sample.return_value = status, dict(data, **{flag:True})
+                self.assertEqual(discover(self.session, scan, None), "INCOMPLETE")
+                self.assertEqual(scan.posts_tab, "END_UNCONFIRMED")
+                self.assertIn("post", scan.sources)
+                self.session.visit.assert_not_called()
+
+    def test_network_activity_restarts_quiet_window(self):
+        status, data = frame("post")
+        self.session.sample.side_effect = (
+            [(status, dict(data, inflight=True))] * 8
+            + [(status, dict(data, activity=1))] * 5
+            + [(status, dict(data, activity=2))] * 5
+            + [frame("post","late")] * 7)
+        self.assertEqual(discover(self.session,self.scan,None),"COMPLETED")
+        self.assertIn("late",self.scan.sources)
 
     def test_stuck_spinner_is_not_completion(self):
         self.session.sample.return_value = frame("a", busy=True)
@@ -137,7 +158,7 @@ class DiscoveryTest(unittest.TestCase):
 
     def test_grid_temporarily_unmounted(self):
         self.session.sample.side_effect = [
-            frame("one"), ("LOADING", {}), *[frame("two")] * 4,
+            frame("one"), ("LOADING", {}), *[frame("two")] * 7,
         ]
         self.assertEqual(discover(self.session, self.scan, None), "COMPLETED")
         self.assertEqual(list(self.scan.sources), ["one", "two"])

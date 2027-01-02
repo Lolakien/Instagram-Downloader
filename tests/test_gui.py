@@ -64,6 +64,42 @@ class DesktopTest(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(tabs.currentIndex(), idx)
 
+    def test_clean_workspace_never_imports_previous_downloads_or_settings(self):
+        from contextlib import chdir
+
+        from instagram_downloader import discovery, download
+        from instagram_downloader.gui import new_test_directory
+        from instagram_downloader.history import profile_history
+        with chdir(self.root):
+            previous = Path("downloads") / "Profile_sample"
+            previous.mkdir(parents=True)
+            (previous / "old.jpg").write_bytes(b"keep")
+            discovery.OUTPUT.mkdir(parents=True)
+            (discovery.OUTPUT / "scan_sample_old.json").write_bytes(self.report.read_bytes())
+            first = new_test_directory()
+            with chdir(first), patch("instagram_downloader.gui.QSettings", side_effect=AssertionError):
+                window = Window(clean_test=True)
+                try:
+                    self.assertFalse(window.url.text())
+                    self.assertTrue(window.root.isReadOnly())
+                    self.assertFalse(window.browse.isEnabled())
+                    self.assertEqual(Path(window.root.text()), first / "downloads")
+                    self.assertFalse(discovery.OUTPUT.exists())
+                    self.assertFalse(download.RUNS.exists())
+                    window.url.setText("https://www.instagram.com/sample/")
+                    self.assertEqual(window.job.root, first / "downloads")
+                    with profile_history(window.job.root, "sample", lambda: None) as history:
+                        self.assertFalse(history.restore().sources)
+                        history.add([("p", "new")], "Posts")
+                finally:
+                    window.close()
+                    window.deleteLater()
+            second = new_test_directory()
+            self.assertNotEqual(first, second)
+            self.assertEqual(list(second.iterdir()), [])
+            self.assertEqual((previous / "old.jpg").read_bytes(), b"keep")
+            self.assertTrue((first / "downloads/Profile_sample/history.sqlite3").is_file())
+
     def test_profile_layout_and_statistics(self):
         w = self.window
         w.resize(745, 880)

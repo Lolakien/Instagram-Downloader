@@ -1,1 +1,1 @@
-"""Profile-only Instagram CLI."""
+"""Instagram profile discovery and sequential media downloads."""

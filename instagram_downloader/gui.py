@@ -1,21 +1,37 @@
 """Desktop UI. All Playwright work stays on the dedicated session thread."""
 import subprocess
 import sys
+from contextlib import chdir, nullcontext
 from pathlib import Path
 from queue import Empty
+from tempfile import mkdtemp
 from time import monotonic
 
 try:
     from PySide6.QtCore import QSettings, QSortFilterProxyModel, Qt, QTimer, QUrl
     from PySide6.QtGui import QDesktopServices, QFont
     from PySide6.QtWidgets import (
-        QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel,
-        QLineEdit, QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTabBar, QTreeView,
-        QVBoxLayout, QWidget,
+        QApplication,
+        QButtonGroup,
+        QFileDialog,
+        QFrame,
+        QHBoxLayout,
+        QLabel,
+        QLineEdit,
+        QMenu,
+        QProgressBar,
+        QPushButton,
+        QSizePolicy,
+        QStackedWidget,
+        QTabBar,
+        QTreeView,
+        QVBoxLayout,
+        QWidget,
     )
 except ModuleNotFoundError:
     raise SystemExit('Install the desktop app with python -m pip install -e ".[gui]"') from None
 
+from . import catalog
 from .direct import DEFAULT_LOOKUPS
 from .gui_view import STYLE, LimitBox, Results, Selector, configure_table, icon
 from .gui_worker import Job, Worker
@@ -40,6 +56,8 @@ HELP = {
     "BROWSER_ERROR": "Install Chromium with python -m playwright install chromium",
     "BROWSER_CLOSED": "Chromium closed.",
     "SAVE_ERROR": "Check free space and folder permissions.",
+    "INCOMPLETE": "Grid end not confirmed. Partial results kept. Check the scan report.",
+    "STALLED": "The grid stopped responding. Partial results kept.",
     "UNKNOWN": "Could not detect the profile grid.",
     "PRIVATE": "Private profile.",
     "EMPTY": "No posts found.",
@@ -102,16 +120,17 @@ def number(n):
 
 
 class Window(QWidget):
-    def __init__(self, settings=None):
+    def __init__(self, settings=None, *, clean_test=False):
         super().__init__()
-        self.setWindowTitle("Instagram Downloader")
+        self.clean_test = clean_test
+        self.setWindowTitle("Instagram Downloader" + (" · Clean test" if clean_test else ""))
         self.setWindowIcon(icon("logo", size=40))
         self.setObjectName("window")
         self.setStyleSheet(STYLE)
         self.setMinimumSize(745, 640)
         available = self.screen().availableGeometry()
         self.resize(min(940, available.width() - 32), min(930, available.height() - 68))
-        self.settings = settings if settings is not None else QSettings("InstagramDownloader", "Desktop")
+        self.settings = None if clean_test else (settings if settings is not None else QSettings("InstagramDownloader", "Desktop"))
         self.worker = self.job = self.started = None
         self.last_scan = self.last_run = self.active = None
         self.online = self.busy = self.closing = self.pausing = False
@@ -126,7 +145,7 @@ class Window(QWidget):
         logo = label()
         logo.setPixmap(icon("logo", size=35).pixmap(35, 35))
         self.header.addWidget(logo)
-        self.header.addWidget(label("Instagram Downloader", "brand"))
+        self.header.addWidget(label(self.windowTitle(), "brand"))
         self.header.addStretch()
         self.dot = label("●")
         self.header.addWidget(self.dot)
@@ -181,7 +200,9 @@ class Window(QWidget):
         self.save_label = label()
         dest = field_row(fields, self.save_label, 2)
         self.root = entry(dest, "Save location")
-        self.root.setText(self.settings.value("root", str(Path("downloads").absolute()), type=str))
+        default_root = str(Path("downloads").absolute())
+        self.root.setText(default_root if self.clean_test else self.settings.value("root", default_root, type=str))
+        self.root.setReadOnly(self.clean_test)
         self.browse = button(dest, "", "folder", self.browse_root, "browse")
         self.browse.setAccessibleName("Choose save location")
         self.browse.setToolTip("Choose save location")
@@ -442,6 +463,8 @@ class Window(QWidget):
         locked = self.busy or bool(stopping or blocked) or bool(self.worker and not self.online)
         for widget in [self.url, self.root, self.paste, self.browse, self.quantity, self.lookups, *self.modes.buttons()]:
             widget.setEnabled(not locked)
+        if self.clean_test:
+            self.browse.setEnabled(False)
         self.login.setEnabled(not stopping)
         self.login.setText("Log out" if self.worker else "Log in")
         self.session.setText("Check access" if blocked else "Logged in" if self.online else
@@ -544,7 +567,8 @@ class Window(QWidget):
         self.reset()
         self.busy = True
         self.started = monotonic()
-        self.settings.setValue("root", str(self.job.root))
+        if self.settings is not None:
+            self.settings.setValue("root", str(self.job.root))
         if self.worker:
             self.status.setText("Preparing…")
             try:
@@ -610,7 +634,9 @@ class Window(QWidget):
         elif key == "scan_report":
             status, self.last_scan, data = args
             self.stats[0] = data["total"]
-            if status == "COMPLETED" and data.get("reels_tab") == "NOT_SEEN":
+            if status == "INCOMPLETE":
+                self.scan_note = f"Posts: {data['posts_tab']} · Reels: {data['reels_tab']}"
+            elif status == "COMPLETED" and data.get("reels_tab") == "NOT_SEEN":
                 self.scan_note = "Reels tab not confirmed"
             if self.mode == SCAN or status != "COMPLETED":
                 self.results.replace([[i["code"], i["type"], "SCANNED", 0] for i in data["items"]])
@@ -684,7 +710,8 @@ class Window(QWidget):
                 self.finish(HELP.get(reason, reason or "Some downloads failed. Select Failed for details."))
             else:
                 self.scan_complete = self.mode == SCAN
-                self.finish("Scan complete" if self.scan_complete else "All items already saved"
+                self.finish("Reels tab not confirmed" if self.scan_note else
+                            "Scan complete" if self.scan_complete else "All items already saved"
                             if self.restored and not self.stats[1] else "Completed")
         elif key == "blocked":
             self.online = False
@@ -793,15 +820,34 @@ class Window(QWidget):
         event.accept()
 
 
+def new_test_directory():
+    """Use one fresh workspace per launch. Never copy or remove earlier sessions."""
+    local = Path.cwd() / "local"
+    parent = local / "clean-tests"
+    for directory in (local, parent):
+        catalog.exists(directory)  # Reject symlinks and junctions.
+        directory.mkdir(exist_ok=True)
+    return Path(mkdtemp(prefix="run-", dir=parent))
+
+
 def main():
-    app = QApplication(sys.argv)
+    clean_test = "--clean-test" in sys.argv[1:]
+    app = QApplication([arg for arg in sys.argv if arg != "--clean-test"])
     app.setStyle("Fusion")
     app.setApplicationName("Instagram Downloader")
     if sys.platform == "win32":
         app.setFont(QFont("Segoe UI"))
-    window = Window()
-    window.show()
-    return app.exec()
+    # The worker uses relative paths for scan imports, reports and default media.
+    # Change directory before any job or settings object is created.
+    try:
+        workspace = chdir(new_test_directory()) if clean_test else nullcontext()
+    except (OSError, MediaError):
+        print("Cannot create an isolated test directory. Check local/clean-tests.")
+        return 2
+    with workspace:
+        window = Window(clean_test=clean_test)
+        window.show()
+        return app.exec()
 
 
 if __name__ == "__main__":

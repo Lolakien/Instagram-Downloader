@@ -13,7 +13,7 @@ from instagram_downloader.discovery import Scan
 from instagram_downloader.download import DownloadOptions, download_profiles
 from instagram_downloader.media import MediaError
 from tests.media_samples import MP4, media_response, sample_png
-from tests.test_media import IMAGE, VIDEO, POST, REEL, CDN
+from tests.test_media import CDN, IMAGE, POST, REEL, VIDEO
 
 PNG = sample_png(1080, 1920)
 PHOTO = dict(IMAGE, original_width=1080, original_height=1920)
@@ -43,6 +43,45 @@ class DirectTest(unittest.TestCase):
         result = download_profiles(self.session, ["demo"], options)
         self.page.goto.assert_not_called()
         return result
+
+    def test_photo_then_reel_downloads_verified_movie_and_preserves_backup(self):
+        self.stream.side_effect = [media_response(PNG),media_response(MP4)]
+        self.grid.capture(dict(PHOTO,code="a"))
+        self.assertEqual(self.batch("a",0),0)
+        self.grid.capture(dict(VIDEO,code="a"))
+        scan = Scan("demo")
+        scan.collect([("reel","a")],"Reels")
+        opts = DownloadOptions(scan,root=self.root)
+        self.assertEqual(download_profiles(self.session,["demo"],opts),0)
+        self.assertEqual(next(self.root.rglob("*.mp4")).read_bytes(),MP4)
+        self.assertEqual(next(self.root.glob("Profile_demo/.backup-*/*.png")).read_bytes(),PNG)
+        self.assertEqual(download_profiles(self.session,["demo"],opts),0)
+        self.assertEqual(self.stream.call_count,2)
+
+    def test_lookup_partial_album_count_survives_restart(self):
+        node = dict(code="a",media_type=8,carousel_media_count=3,carousel_media=[PHOTO])
+        self.response.text.return_value = '<script type="application/json">'+json.dumps(node)+'</script>'
+        self.assertEqual(self.batch("a",1),1)
+        self.session.grid=Grid("demo")
+        self.session.grid.capture(dict(PHOTO,code="a"))
+        self.assertEqual(self.batch("a",0),1)
+        self.assertEqual(self.session.grid.expected["a"],3)
+        self.stream.assert_not_called()
+
+    def test_missing_album_count_is_not_a_confirmed_shortfall(self):
+        self.grid.capture(dict(code="a",media_type=8,carousel_media=[PHOTO,VIDEO]))
+        self.assertEqual(self.batch("a",0),1)
+        log=json.loads(next((self.root/"logs").glob("*.json")).read_text())
+        self.assertEqual(log["deferred_reasons"],{"CAROUSEL_COUNT_UNKNOWN":1})
+        self.stream.assert_not_called()
+
+    def test_pagination_scoped_to_trailing_media(self):
+        node=dict(edges=[dict(node=dict(code="a"))],page_info=dict(has_next_page=True))
+        self.grid.capture(node)
+        self.assertEqual(self.grid.more_after,{"a"})
+        node["page_info"]["has_next_page"]=False
+        self.grid.capture(node)
+        self.assertFalse(self.grid.more_after)
 
     def test_default_full_scan_with_mixed_results_never_opens_posts(self):
         self.enterContext(patch("instagram_downloader.discovery.OUTPUT", self.root / "scans"))
@@ -121,7 +160,7 @@ class DirectTest(unittest.TestCase):
         report = json.loads(next((self.root / "logs").glob("*.json")).read_text())
         self.assertEqual([row["reason"] for row in report["results"]],
                          ["NO_MATCHING_NODE", "NO_VIDEO_SOURCE", "DASH_ONLY", "IMAGE_PREVIEW_ONLY",
-                          "NO_MEDIA", "INCOMPLETE_CAROUSEL"])
+                          "NO_MEDIA", "CAROUSEL_COUNT_UNKNOWN"])
         self.assertEqual(report["grid_sources"]["matched"], 5)
         self.assertEqual(report["grid_sources"]["ready"], 0)
         self.assertNotIn(CDN, json.dumps(report))

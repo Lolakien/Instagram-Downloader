@@ -8,14 +8,14 @@ from tempfile import NamedTemporaryFile
 from playwright.sync_api import Error
 
 from . import catalog, permalink, storage
-from .access import STOP, Session
+from .access import SCANNABLE, STOP, Session
+from .direct import DEFAULT_LOOKUPS, Grid, check_access, collect_grid, open_item
 from .discovery import INTERVAL_MS, Scan, scan_and_report
 from .media import Item, MediaError
-from .direct import DEFAULT_LOOKUPS, Grid, check_access, collect_grid, open_item
 
 RUNS = Path("local/runs")
 HALT = STOP | {"AUTH_UNKNOWN", "UNEXPECTED_PAGE", "RESTRICTED_MEDIA"}
-MISSING_SOURCE = {"IMAGE_PREVIEW_ONLY", "DEFERRED", "NO_MEDIA", "NO_VIDEO_SOURCE", "INCOMPLETE_CAROUSEL"}
+MISSING_SOURCE = {"CAROUSEL_COUNT_UNKNOWN", "IMAGE_PREVIEW_ONLY", "DEFERRED", "NO_MEDIA", "NO_VIDEO_SOURCE", "INCOMPLETE_CAROUSEL"}
 
 
 @dataclass(frozen=True)
@@ -50,12 +50,12 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
         raise MediaError("RESTRICTED_MEDIA")
     expected = grid.expected.get(item.code, 1)
     try:
-        if storage.already_saved(name, item, root, expected=expected,
+        if storage.already_saved(name, item, root, expected=expected, video=item.code in grid.videos,
                                  on_album=lambda names: session.notify("album", names)):
             return 0
     except MediaError as exc:
         # More confirmed slides than before: replace only with a complete set.
-        if str(exc) == "INCOMPLETE_CAROUSEL":
+        if str(exc) in {"INCOMPLETE_CAROUSEL", "VIDEO_REQUIRED"}:
             repair = True
         if not repair or not storage.repairable(name, item, root):
             raise
@@ -63,15 +63,27 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
         raise MediaError("DEFERRED")
     session.page.wait_for_timeout(INTERVAL_MS)
     session.checkpoint()
-    if browser_one:
-        check_access(session, item)
-        assets = permalink.open_item(session, item)
-    else:
-        assets = open_item(session, item)
+    known_video = item.code in grid.videos
+    try:
+        if browser_one:
+            check_access(session, item)
+            assets = permalink.open_item(session, item)
+        else:
+            assets = open_item(session, item)
+    finally:
+        # A partial permalink can be the only evidence that this is an album.
+        count = grid.expected.get(item.code, 1)
+        new_video = not known_video and item.code in grid.videos
+        if count > expected or new_video:
+            with catalog.database(storage.profile_dir(name, root), write=True) as db:
+                if count > expected:
+                    catalog.remember(db, [(item.code, count)])
+                if new_video:
+                    catalog.remember_videos(db, [item.code])
 
-    if len(assets) < expected:
+    if len(assets) < count:
         raise MediaError("INCOMPLETE_CAROUSEL")
-    if item.code in grid.videos and len(assets) == 1 and not assets[0].video:
+    if (item.reel or item.code in grid.videos) and len(assets) == 1 and not assets[0].video:
         raise MediaError("NO_VIDEO_SOURCE")
 
     def check():
@@ -109,14 +121,18 @@ def _initial_grid(session: Session, scan: Scan) -> str:
     return "SAMPLED"
 
 
-def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
+def _prepare_queue(session: Session, scan: Scan, options: DownloadOptions):
     items = select(scan, options)
     grid = session.grid
     base = storage.profile_dir(scan.name, options.root)
     storage.recover_publications(base)
     observed = [(code, count) for code, count in grid.expected.items()
                 if code in scan.sources]
-    with catalog.database(base, write=bool(observed)) as db:
+    videos = grid.videos.intersection(scan.sources) | {i.code for i in items if i.reel}
+    with catalog.database(base, write=bool(observed or videos)) as db:
+        if videos:
+            catalog.remember_videos(db, videos)
+        grid.videos.update(catalog.video_codes(db))
         if observed:
             catalog.remember(db, observed)
         for code, count in catalog.expectations(db).items():
@@ -133,7 +149,7 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
             if grid.get(item):
                 try:
                     if storage.already_saved(scan.name, item, options.root,
-                                             expected=grid.expected.get(item.code, 1)):
+                                             expected=grid.expected.get(item.code, 1), video=item.code in grid.videos):
                         continue
                 except MediaError:
                     pass
@@ -141,12 +157,20 @@ def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
                 if len(ready) == 3:
                     break
         items = (ready or items)[:3]
+        if items:
+            with catalog.database(base, write=True) as db:
+                catalog.add_items(db, [(i.code, int(i.reel)) for i in items])
     if options.browser_one:
         items = items[:1]
     if not options.browser_one:
         items, risk = grid.schedule(items, INTERVAL_MS)
         sources["at_risk"] = risk
         session.notify("sources", sources["ready"], sources["expired"], risk)
+    return items, sources
+
+
+def _batch(session: Session, scan: Scan, options: DownloadOptions) -> int:
+    items, sources = _prepare_queue(session, scan, options)
     print(f"Profile=@{scan.name} Discovered={len(scan.sources)} Selected={len(items)}", flush=True)
     session.notify("queue", len(scan.sources), items)
     results = []
@@ -271,7 +295,7 @@ def download_profiles(session: Session, names: list[str], options: DownloadOptio
                 status = session.visit(name)
                 session.notify("access", status)
                 print(f"Profile=@{name} Access={status}", flush=True)
-                if status == "GRID_VISIBLE":
+                if status in SCANNABLE and (not options.quick or status == "GRID_VISIBLE"):
                     scan = Scan(name)
                     status = _initial_grid(session, scan) if options.quick else scan_and_report(session, scan)
             if status != ("SAMPLED" if options.quick else "COMPLETED"):

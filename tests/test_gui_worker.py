@@ -11,8 +11,8 @@ from unittest.mock import Mock, call, patch
 
 from instagram_downloader.access import Session
 from instagram_downloader.discovery import Scan
-from instagram_downloader.history import profile_history
 from instagram_downloader.gui_worker import Job, Worker
+from instagram_downloader.history import profile_history
 from instagram_downloader.media import Asset, MediaError
 from instagram_downloader.profiles import ORIGIN
 from tests.media_samples import MP4, PNG, media_response
@@ -96,6 +96,25 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.wait_for("result"), (0, "SKIPPED", 0))
         self.assertEqual(self.http.call_count, 2)
 
+    def test_quick_test_keeps_only_selected_ids_for_resume(self):
+        session = Session(self.page,notify=self.worker.notify)
+        session.visit = Mock(return_value="GRID_VISIBLE")
+        session.sample = Mock(return_value=("GRID_VISIBLE",{"links":[("p", x) for x in "abcd"]}))
+        self.assertEqual(self.worker.execute(session,Job("sample",self.root,quick=True)),1)
+        self.assertFalse((self.root / "scans").exists())
+        self.assertEqual(self.worker.execute(session,Job("sample",self.root,resume=True)),1)
+        self.assertEqual(self.worker.known,3)
+        self.assertEqual(self.worker.reason,"NO_USABLE_SOURCE")
+        self.http.assert_not_called()
+
+    def test_reel_never_commits_a_single_photo(self):
+        self.scan.sources.clear()
+        self.scan.collect([("reel","abc")],"Reels")
+        session=Session(self.page,notify=self.worker.notify)
+        self.assertEqual(self.worker.execute(session,self.job),1)
+        self.assertEqual(self.wait_for("result"),(0,"DEFERRED",0))
+        self.http.assert_not_called()
+
     def test_resume_after_restart_skips_saved_before_limit(self):
         self.http.return_value = media_response(PNG)
         self.scan.collect([("reel", "reel2"), ("reel", "reel3")], "Reels")
@@ -103,7 +122,8 @@ class WorkerTest(unittest.TestCase):
         self.history(self.scan, "CANCELLED")
         self.assertEqual(self.worker.execute(Session(self.page), Job("sample", self.job.root, self.scan, limit=1, lookups=1)), 0)
         self.opened.reset_mock()
-        self.http.return_value = media_response(PNG)
+        self.opened.return_value = [Asset("https://video.fbcdn.net/reel2", True)]
+        self.http.return_value = media_response(MP4)
         self.worker.submit(Job("sample", self.job.root, limit=1, resume=True, lookups=1))
         self.worker.start()
         self.assertEqual(self.wait_for("restored"), (1,))
@@ -150,12 +170,12 @@ class WorkerTest(unittest.TestCase):
         self.history(self.scan)
         self.http.return_value = media_response(PNG)
         self.opened.side_effect = [MediaError("INVALID_IMAGE"), [Asset("https://img.cdninstagram.com/abc", False)],
-                                   [Asset("https://img.cdninstagram.com/next", False)]]
+                                   [Asset("https://video.fbcdn.net/next", True)]]
         self.worker.submit(Job("sample", self.root, resume=True, limit=1, lookups=1))
         self.worker.start()
         self.assertEqual(self.wait_for("result"), (0, "INVALID_IMAGE", 0))
         self.assertEqual(self.wait_for("done"), (1, None))
-        self.http.side_effect = [media_response(PNG), media_response(PNG)]
+        self.http.side_effect = [media_response(PNG), media_response(MP4)]
         self.worker.submit(Job("sample", self.root, resume=True, lookups=2))
         self.assertEqual([i.code for i in self.wait_for("queue")[1]], ["abc", "next"])
         self.assertEqual(self.wait_for("done"), (0, None))

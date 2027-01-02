@@ -1,11 +1,11 @@
 import argparse
 from pathlib import Path
 
-from .profiles import InputError, ORIGIN, profiles
+from .profiles import ORIGIN, InputError, profiles
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Instagram Downloader • Phase 3")
+    parser = argparse.ArgumentParser(description="Instagram Downloader")
     parser.add_argument("urls", nargs="*", metavar="PROFILE_URL")
     parser.add_argument("--input", type=Path, help="File UTF-8, mỗi dòng một URL Profile")
     mode = parser.add_mutually_exclusive_group()
@@ -50,6 +50,7 @@ def main(argv=None) -> int:
                 print(f"{ORIGIN}/{name}/")
             return 0
         from playwright.sync_api import Error
+
         from .access import run
         if args.download:
             from .download import DownloadOptions

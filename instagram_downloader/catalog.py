@@ -76,6 +76,7 @@ def ensure_schema(db):
         code TEXT PRIMARY KEY, reel INTEGER, manifest TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS album_counts(
         code TEXT PRIMARY KEY, expected INTEGER NOT NULL CHECK(expected>=2))""")
+    db.execute("CREATE TABLE IF NOT EXISTS video_items(code TEXT PRIMARY KEY)")
     db.execute("CREATE TABLE IF NOT EXISTS items(code TEXT PRIMARY KEY, reel INTEGER NOT NULL)")
     db.execute("""CREATE TABLE IF NOT EXISTS media_files(
         code TEXT NOT NULL, reel INTEGER NOT NULL, position INTEGER NOT NULL,
@@ -131,6 +132,27 @@ def lookup(db, code):
     return item, entries
 
 
+def add_items(db, rows):
+    db.executemany("""INSERT INTO items(code, reel) VALUES(?, ?)
+        ON CONFLICT(code) DO UPDATE SET reel=1
+        WHERE excluded.reel=1 AND items.reel=0""", rows)
+
+
+def remember_videos(db, codes):
+    """Do not reclassify a video Post as a Reel just to track its required format."""
+    db.executemany("INSERT OR IGNORE INTO video_items(code) VALUES(?)", ((code,) for code in codes))
+
+
+def video_codes(db):
+    if db is None:
+        return set()
+    tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    codes = {code for code, in db.execute("SELECT code FROM items WHERE reel=1")} if "items" in tables else set()
+    if "video_items" in tables:
+        codes.update(code for code, in db.execute("SELECT code FROM video_items"))
+    return codes
+
+
 def remember(db, counts):
     db.executemany("""INSERT INTO album_counts(code,expected) VALUES(?,?)
         ON CONFLICT(code) DO UPDATE SET expected=excluded.expected
@@ -147,9 +169,7 @@ def expectations(db):
 def record(db, item, entries):
     if not entries:
         conflict()
-    db.execute("""INSERT INTO items(code,reel) VALUES (?,?)
-                  ON CONFLICT(code) DO UPDATE SET reel=MAX(items.reel,excluded.reel)""",
-               (item.code, int(item.reel)))
+    add_items(db, [(item.code, int(item.reel))])
     if len(entries) > 1:
         remember(db, [(item.code, len(entries))])
     db.execute("DELETE FROM media_files WHERE code=?", (item.code,))
