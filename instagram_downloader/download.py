@@ -50,7 +50,8 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
         raise MediaError("RESTRICTED_MEDIA")
     expected = grid.expected.get(item.code, 1)
     try:
-        if storage.already_saved(name, item, root, expected=expected):
+        if storage.already_saved(name, item, root, expected=expected,
+                                 on_album=lambda names: session.notify("album", names)):
             return 0
     except MediaError as exc:
         # More confirmed slides than before: replace only with a complete set.
@@ -80,8 +81,14 @@ def _one(session: Session, name: str, item: Item, root: Path | None, *, repair=F
     def count_request():
         session.requests["media"] += 1
 
+    def file_progress(index, filename):
+        session.notify("file", index, filename)
+
+    if len(assets) > 1:
+        session.notify("album", ("",) * len(assets))
     return storage.save(name, item, assets, check, root=root, repair=repair,
-                        poll=lambda: session.checkpoint(pause=False), on_request=count_request)
+                        poll=lambda: session.checkpoint(pause=False), on_request=count_request,
+                        on_file=file_progress if len(assets) > 1 else None)
 
 
 def _initial_grid(session: Session, scan: Scan) -> str:

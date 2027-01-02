@@ -46,6 +46,17 @@ class FlatStorageTest(unittest.TestCase):
         assets = [Asset("https://s.cdninstagram.com/file?private=here", body == MP4) for body in data]
         return storage.save("demo", item, assets, lambda: None, root=self.root, repair=repair)
 
+    def test_file_at_uses_verified_album_order_before_and_after_migration(self):
+        album = self.legacy(self.post, PNG, MP4)
+        names = []
+        self.assertTrue(storage.already_saved("demo", self.post, self.root, on_album=names.append))
+        self.assertEqual(names, [("01.png", "02.mp4")])
+        self.assertEqual(storage.file_at("demo", self.post, self.root, 1), album / "02.mp4")
+        self.migrate("--apply")
+        self.assertEqual(storage.file_at("demo", self.post, self.root, 1), album.parent / "IG_Ab_12-_02.mp4")
+        with self.assertRaises(MediaError):
+            storage.file_at("demo", self.post, self.root, 2)
+
     def test_preview_then_apply_and_repeat(self):
         album = self.legacy(self.post, PNG, MP4, PNG)
         reel = self.legacy(self.reel, MP4)

@@ -1,8 +1,8 @@
 """Presentation and a virtualized result list for the desktop window."""
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRect, Qt
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QComboBox, QHeaderView, QSpinBox, QStyle, QStyledItemDelegate, QTableView
+from PySide6.QtWidgets import QComboBox, QHeaderView, QSpinBox, QStyle, QStyledItemDelegate, QTreeView
 
 ICONS = {
     "chevron": '<path d="m6 9 6 6 6-6"/>',
@@ -89,16 +89,18 @@ QTabBar::tab { background:transparent; padding:11px 0 10px; margin-right:23px;
                color:#adb0c4; border-bottom:2px solid transparent; }
 QTabBar::tab:hover { color:#dfcffd; }
 QTabBar::tab:selected { color:#c7a7ff; border-color:#ab7fff; }
-QTableView { border:none; color:#e6e6f2; background:#1c1d29; outline:0; }
+QTreeView { border:none; color:#e6e6f2; background:#1c1d29; outline:0; }
 QScrollBar:vertical { background:#1c1d29; width:7px; border:0; }
 QScrollBar::handle:vertical { background:#4b4b61; min-height:24px; border-radius:3px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 QToolTip { background:#272b39; color:#eff0ff; border:1px solid #484a60; padding:5px; }
 """
 
-LABELS = {"WAITING": "Pending", "ACTIVE": "Downloading", "SCANNED": "Scanned",
+LABELS = {"STAGED": "Verified", "UNSAVED": "Not saved", "UNPROCESSED": "Not started",
+          "WAITING": "Pending", "ACTIVE": "Downloading", "SCANNED": "Scanned",
           "SAVED": "Completed", "SKIPPED": "Skipped", "STOPPED": "Stopped"}
-COLORS = {"WAITING": "#bcc0d0", "ACTIVE": "#c8abff", "SCANNED": "#95bfff",
+COLORS = {"STAGED": "#95bfff", "UNSAVED": "#efc77d", "UNPROCESSED": "#a9adc0",
+          "WAITING": "#bcc0d0", "ACTIVE": "#c8abff", "SCANNED": "#95bfff",
           "SAVED": "#58dfb4", "SKIPPED": "#efc77d", "STOPPED": "#a9adc0"}
 
 
@@ -128,24 +130,67 @@ class LimitBox(QSpinBox):
         painter.end()
 
 
-class Results(QAbstractTableModel):
+class Results(QAbstractItemModel):
     headers = ("Item", "Completed", "Progress", "Status", "Actions")
 
     def __init__(self):
         super().__init__()
         self.rows = []
+        self.albums = {}
 
     def replace(self, rows):
         self.beginResetModel()
         self.rows = rows
+        self.albums.clear()
         self.endResetModel()
+
+    def album(self, row, names):
+        parent = self.index(row, 0)
+        self.beginInsertRows(parent, 0, len(names) - 1)
+        self.albums[row] = [[name, "WAITING"] for name in names]
+        self.endInsertRows()
+        self.dataChanged.emit(parent, self.index(row, 2))
+
+    def file_progress(self, row, position, name):
+        files = self.albums[row]
+        files[position] = [name or "", "STAGED" if name else "ACTIVE"]
+        parent = self.index(row, 0)
+        self.dataChanged.emit(self.index(position, 0, parent), self.index(position, 3, parent))
+        self.dataChanged.emit(self.index(row, 1), self.index(row, 2))
 
     def change(self, index, status, count=0):
         self.rows[index][2:] = [status, count]
-        self.dataChanged.emit(self.index(index, 1), self.index(index, 3))
+        files = self.albums.get(index)
+        if files and status != "ACTIVE":
+            # Only the final post result confirms that the files were published.
+            for file in files:
+                if status in ("SAVED", "SKIPPED"):
+                    file[1] = status
+                elif file[1] == "ACTIVE":
+                    file[1] = status
+                else:
+                    file[1] = "UNSAVED" if file[1] == "STAGED" else "UNPROCESSED"
+            parent = self.index(index, 0)
+            self.dataChanged.emit(self.index(0, 0, parent), self.index(len(files) - 1, 3, parent))
+        self.dataChanged.emit(self.index(index, 0), self.index(index, 3))
+
+    def index(self, row, column, parent=QModelIndex()):
+        if not self.hasIndex(row, column, parent):
+            return QModelIndex()
+        # Top-level indices use zero. Child indices encode their stable queue row.
+        return self.createIndex(row, column, parent.row() + 1 if parent.isValid() else 0)
+
+    def parent(self, index):
+        if index.isValid() and index.internalId():
+            return self.createIndex(index.internalId() - 1, 0, 0)
+        return QModelIndex()
 
     def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.rows)
+        if not parent.isValid():
+            return len(self.rows)
+        if parent.column() != 0 or parent.internalId():
+            return 0
+        return len(self.albums.get(parent.row(), ()))
 
     def columnCount(self, parent=QModelIndex()):
         return len(self.headers)
@@ -157,20 +202,32 @@ class Results(QAbstractTableModel):
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
-        i, col = index.row(), index.column()
-        code, kind, status, count = self.rows[i]
+        child = bool(index.internalId())
+        row = index.internalId() - 1 if child else index.row()
+        col = index.column()
+        code, kind, status, count = self.rows[row]
+        files = self.albums.get(row)
+        if child:
+            name, status = files[index.row()]
         if role == Qt.DisplayRole:
+            if child:
+                label = f"File {index.row() + 1}" + (f"   {name}" if name else "")
+                return (label, "", "", LABELS.get(status, status), "…")[col]
+            label = f"{kind} - {code}" if files else f"{kind} {row + 1}"
+            total = len(files) if files else count
+            detail = f"{total} file" + ("s" if total != 1 else "") if total else "—"
             progress = {"SAVED": "100%", "ACTIVE": "…"}.get(status, "—")
-            return (f"{kind} {i + 1}", f"{count} file" + ("s" if count != 1 else "") if count else "—", progress,
-                    LABELS.get(status, status), "…")[col]
+            if files and status == "ACTIVE":
+                progress = f"{sum(state == 'STAGED' for _, state in files)} / {total}"
+            return (label, detail, progress, LABELS.get(status, status), "…")[col]
         if role == Qt.UserRole:
             return status if status in LABELS else "ERROR"
         if role == Qt.UserRole + 1:
             return code, kind
         if role == Qt.ToolTipRole:
-            return {3: status, 4: "Actions"}.get(col, code)
+            return {3: status, 4: "Actions"}.get(col, name if child and name else code)
         if role == Qt.AccessibleTextRole and col == 0:
-            return f"{kind} {i + 1}, ID {code}"
+            return self.data(index) if child else f"{kind} {row + 1}, ID {code}"
 
 
 class MediaRow(QStyledItemDelegate):
@@ -182,11 +239,17 @@ class MediaRow(QStyledItemDelegate):
         super().__init__(parent)
         self.glyphs = {"Post": icon("photo", "#ffffff", 19), "Reel": icon("play", "#ffffff", 19)}
 
+    def sizeHint(self, option, index):
+        return QSize(0, 36 if index.parent().isValid() else 60)
+
     def paint(self, painter, option, index):
         painter.save()
         rect = option.rect
         painter.setClipRect(rect)
         painter.setRenderHint(QPainter.Antialiasing)
+        child = index.parent().isValid()
+        if child:
+            painter.fillRect(rect, QColor("#181925"))
         if option.state & QStyle.State_Selected:
             painter.fillRect(rect, QColor("#332d49"))
         elif option.state & QStyle.State_MouseOver:
@@ -197,9 +260,19 @@ class MediaRow(QStyledItemDelegate):
         painter.setFont(font)
         painter.setPen(QColor("#b5b6cc"))
         text = index.data()
-        if index.column() == 0:
+        if index.column() == 0 and child:
+            x, y = rect.x() + 39, rect.center().y()
+            painter.setPen(QColor("#53516a"))
+            painter.drawLine(x, rect.top(), x, y if index.row() + 1 == index.model().rowCount(index.parent())
+                             else rect.bottom())
+            painter.drawLine(x, y, x + 10, y)
+            line = rect.adjusted(58, 0, -4, 0)
+            painter.setPen(QColor("#c4c7da"))
+            painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
+                             painter.fontMetrics().elidedText(text, Qt.ElideMiddle, line.width()))
+        elif index.column() == 0:
             code, kind = index.data(Qt.UserRole + 1)
-            self.title(painter, rect, text, code, kind)
+            self.title(painter, rect, text, code, kind, index.model().hasChildren(index))
         elif index.column() == 3:
             self.badge(painter, rect, text, index.data(Qt.UserRole))
         elif index.column() == 4:
@@ -210,7 +283,7 @@ class MediaRow(QStyledItemDelegate):
             painter.drawText(rect, Qt.AlignCenter, text)
         painter.restore()
 
-    def title(self, painter, rect, text, code, kind):
+    def title(self, painter, rect, text, code, kind, album):
         height = min(51, rect.height() - 14)
         tile = QRect(rect.x(), rect.center().y() - height // 2, 44, height)
         first, last = self.palettes[sum(map(ord, code)) % len(self.palettes)]
@@ -224,15 +297,20 @@ class MediaRow(QStyledItemDelegate):
         glyph.moveCenter(tile.center())
         self.glyphs[kind].paint(painter, glyph)
         line = QRect(rect.x() + 56, rect.center().y() + 1, rect.width() - 61, 20)
-        painter.setPen(QColor("#a4a7be"))
-        caption = painter.fontMetrics().elidedText(f"ID  {code}", Qt.ElideMiddle, line.width())
-        painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter, caption)
+        if album:
+            line.moveTop(rect.center().y() - line.height() // 2)
+        else:
+            painter.setPen(QColor("#a4a7be"))
+            caption = painter.fontMetrics().elidedText(f"ID  {code}", Qt.ElideMiddle, line.width())
+            painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter, caption)
+            line.translate(0, -21)
         font = painter.font()
         font.setPixelSize(13)
         font.setWeight(QFont.DemiBold)
         painter.setFont(font)
         painter.setPen(QColor("#f0f1f8"))
-        painter.drawText(line.translated(0, -21), Qt.AlignLeft | Qt.AlignVCenter, text)
+        painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
+                         painter.fontMetrics().elidedText(text, Qt.ElideMiddle, line.width()))
 
     @staticmethod
     def badge(painter, rect, text, status):
@@ -250,19 +328,20 @@ class MediaRow(QStyledItemDelegate):
         painter.drawText(pill, Qt.AlignCenter, text)
 
 
-def configure_table(table: QTableView):
-    table.setShowGrid(False)
-    table.verticalHeader().hide()
-    table.horizontalHeader().hide()
+def configure_table(table: QTreeView):
+    table.setHeaderHidden(True)
+    table.setIndentation(20)
+    table.setExpandsOnDoubleClick(True)
     table.setItemDelegate(MediaRow(table))
-    table.setSelectionBehavior(QTableView.SelectRows)
-    table.setSelectionMode(QTableView.SingleSelection)
-    table.setEditTriggers(QTableView.NoEditTriggers)
-    table.setVerticalScrollMode(QTableView.ScrollPerPixel)
+    table.setSelectionBehavior(QTreeView.SelectRows)
+    table.setSelectionMode(QTreeView.SingleSelection)
+    table.setEditTriggers(QTreeView.NoEditTriggers)
+    table.setVerticalScrollMode(QTreeView.ScrollPerPixel)
     table.setMouseTracking(True)
-    header = table.horizontalHeader()
+    header = table.header()
+    header.setStretchLastSection(False)
     header.setMinimumSectionSize(30)
     header.setSectionResizeMode(QHeaderView.Stretch)
-    for column, size in ((1, 108), (2, 96), (3, 155), (4, 34)):
+    for column, size in ((1, 82), (2, 68), (3, 150), (4, 34)):
         header.setSectionResizeMode(column, QHeaderView.Fixed)
         header.resizeSection(column, size)

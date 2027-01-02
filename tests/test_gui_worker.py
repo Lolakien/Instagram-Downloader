@@ -15,7 +15,7 @@ from instagram_downloader.history import profile_history
 from instagram_downloader.gui_worker import Job, Worker
 from instagram_downloader.media import Asset, MediaError
 from instagram_downloader.profiles import ORIGIN
-from tests.media_samples import PNG, media_response
+from tests.media_samples import MP4, PNG, media_response
 
 
 class WorkerTest(unittest.TestCase):
@@ -77,6 +77,24 @@ class WorkerTest(unittest.TestCase):
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(scan.report(status)), encoding="utf-8")
         return path
+
+    def test_album_events_are_ordered_and_skips_use_verified_filenames(self):
+        self.opened.return_value = [Asset("https://img.cdninstagram.com/one", False),
+                                    Asset("https://video.fbcdn.net/two", True)]
+        self.http.side_effect = [media_response(PNG), media_response(MP4)]
+        self.worker.submit(self.job)
+        self.worker.start()
+        self.assertEqual(self.wait_for("album"), (("", ""),))
+        names = ("IG_abc_01.png", "IG_abc_02.mp4")
+        for i, name in enumerate(names):
+            self.assertEqual(self.wait_for("file"), (i, None))
+            self.assertEqual(self.wait_for("file"), (i, name))
+        self.assertEqual(self.wait_for("result"), (0, "SAVED", 2))
+        self.assertEqual(self.wait_for("done"), (0, None))
+        self.worker.submit(self.job)
+        self.assertEqual(self.wait_for("album"), (names,))
+        self.assertEqual(self.wait_for("result"), (0, "SKIPPED", 0))
+        self.assertEqual(self.http.call_count, 2)
 
     def test_resume_after_restart_skips_saved_before_limit(self):
         self.http.return_value = media_response(PNG)

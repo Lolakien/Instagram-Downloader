@@ -106,7 +106,7 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(w.percent.text(), "33.33%")
         self.assertEqual(w.proxy.index(0, 1).data(), "2 files")
         self.assertEqual(w.proxy.index(0, 2).data(), "100%")
-        self.assertTrue(w.table.horizontalHeader().isHidden())
+        self.assertTrue(w.table.isHeaderHidden())
         self.select_tab("ACTIVE")
         self.assertEqual(w.proxy.rowCount(), 1)
         self.assertEqual(w.proxy.index(0, 0).data(), "Reel 2")
@@ -127,6 +127,77 @@ class DesktopTest(unittest.TestCase):
         self.assertTrue(w.empty.isVisible())
         self.select_tab("SAVED")
         self.assertEqual(w.proxy.rowCount(), 2)
+
+    def test_album_children_progress_and_filtered_menu(self):
+        self.queue_profile()
+        w = self.window
+        w.receive("active", (2,))
+        w.receive("album", (("", "", ""),))
+        parent = w.proxy.index(2, 0)
+        self.assertTrue(w.table.isExpanded(parent))
+        self.assertEqual(parent.data(), "Post - P1")
+        self.assertEqual(w.proxy.rowCount(parent), 3)
+        self.assertEqual(w.proxy.rowCount(), 3)
+        self.select_tab("ACTIVE")
+        for i, ext in enumerate(("jpg", "mp4", "png")):
+            w.receive("file", (i, None))
+            parent = w.proxy.index(0, 0)
+            self.assertEqual(w.proxy.rowCount(parent), 3)
+            self.assertEqual(w.proxy.index(i, 3, parent).data(), "Downloading")
+            w.receive("file", (i, f"IG_P1_0{i + 1}.{ext}"))
+            self.assertEqual(w.proxy.index(i, 3, parent).data(), "Verified")
+            self.assertEqual(w.proxy.index(0, 2).data(), f"{i + 1} / 3")
+            self.assertEqual(w.files, 0)
+        w.receive("result", (2, "SAVED", 3))
+        self.select_tab("SAVED")
+        parent = w.proxy.index(0, 0)
+        self.assertEqual(w.proxy.rowCount(), 1)
+        self.assertTrue(w.table.isExpanded(parent))
+        self.assertIn("IG_P1_02.mp4", w.proxy.index(1, 0, parent).data())
+        self.assertEqual(w.proxy.index(1, 3, parent).data(), "Completed")
+        self.assertEqual((w.files, w.stats[2]), (3, 1))
+        with patch.object(w, "show_item") as show:
+            w.click_row(w.proxy.index(1, 4, parent))
+            menu = w.table.findChild(QMenu)
+            try:
+                menu.actions()[-1].trigger()
+                self.assertEqual(show.call_args.args[1].code, "P1")
+                self.assertEqual(show.call_args.args[2], 1)
+            finally:
+                menu.close()
+        w.reset()
+        self.assertEqual(w.results.albums, {})
+
+    def test_album_failure_or_stop_never_shows_staged_files_as_saved(self):
+        for reason in ("INVALID_IMAGE", "STOPPED"):
+            self.queue_profile()
+            w = self.window
+            w.receive("active", (0,))
+            w.receive("album", (("", "", ""),))
+            w.receive("file", (0, "IG_P0_01.jpg"))
+            w.receive("file", (1, None))
+            if reason == "STOPPED":
+                w.receive("done", (1, "CANCELLED"))
+            else:
+                w.receive("result", (0, reason, 0))
+                self.select_tab("ERROR")
+            parent = w.proxy.index(0, 0)
+            self.assertEqual([w.proxy.index(i, 3, parent).data() for i in range(3)],
+                             ["Not saved", "Stopped" if reason == "STOPPED" else reason, "Not started"])
+            self.assertEqual((w.stats[2], w.files), (0, 0))
+            w.reset()
+
+    def test_skipped_album_does_not_increment_files(self):
+        self.queue_profile()
+        w = self.window
+        w.receive("active", (0,))
+        w.receive("album", (("01.jpg", "02.mp4"),))
+        w.receive("result", (0, "SKIPPED", 0))
+        self.select_tab("SKIPPED")
+        parent = w.proxy.index(0, 0)
+        self.assertIn("02.mp4", w.proxy.index(1, 0, parent).data())
+        self.assertEqual(w.proxy.index(1, 3, parent).data(), "Skipped")
+        self.assertEqual((w.stats[3], w.files), (1, 0))
 
     def test_url_folder_mode_and_limit(self):
         w = self.window

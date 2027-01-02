@@ -71,6 +71,12 @@ Những lần sau chỉ cần `python -m instagram_downloader.gui` hoặc `ig-gu
 - **Pause** tạm dừng ở lần cuộn hoặc ranh giới file tiếp theo. Bấm **Continue** bên cạnh **Stop** để tiếp tục ngay trong phiên. **Stop** hủy lượt hiện tại kể cả khi đang Pause và giữ Chromium mở. Nếu đang chờ đăng nhập, **Stop** hủy tác vụ đã xếp hàng. Ứng dụng có thể phải chờ yêu cầu đang xử lý kết thúc. Khi đã dừng, bạn có thể chọn Profile khác hoặc dùng **Resume** trong cùng phiên. Chỉ **Log out** hoặc đóng ứng dụng mới chủ động đóng phiên Chromium cục bộ.
 - **Folder name** được suy ra từ username. Giao diện chỉ ghi nhớ thư mục gốc đã dùng. Dùng **Failed** để xem lỗi, **…** để sao chép mã bài, liên kết hoặc chọn **Show in folder** để mở vị trí file đầu tiên của bài trong Windows Explorer. **Scan report** và **Download log** ở chân cửa sổ mở nhật ký JSON.
 
+### Xem từng file trong carousel
+
+Trong bảng tải, khi đã có danh sách nguồn của album hoặc xác nhận album cũ còn đủ file, ứng dụng tự mở dòng **Post - ID**. Bấm mũi tên để thu gọn hoặc mở lại. Các dòng **File 1**, **File 2**… theo thứ tự trong bài. Tên file xuất hiện sau khi kiểm tra file. Chọn **… → Show in folder** trên dòng con để chọn đúng file trong Windows Explorer sau khi cả bài đã lưu hoặc được xác nhận là **Skipped**.
+
+**Verified** cho biết file tạm đã qua kiểm tra. **Completed** chỉ xuất hiện sau khi lưu trọn album và ghi lịch sử thành công. Nếu dừng giữa chừng, những file đã kiểm tra trong lượt đó hiện **Not saved**. Các bộ lọc và bộ đếm bài vẫn tính một lần cho mỗi ID. Cấu trúc thư mục và định dạng tên file giữ nguyên.
+
 ## Chuyển các bài đã tải trước phiên bản 0.7.0
 
 Từ 0.7.0, các lượt tải mới lưu file trực tiếp vào **Posts** và **Reels**. Ứng dụng vẫn nhận diện các thư mục `IG_<code>` cũ có `index.json` hợp lệ và bỏ qua bài đã tải đủ. Cập nhật code không tự di chuyển dữ liệu cũ.

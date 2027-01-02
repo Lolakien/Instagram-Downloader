@@ -152,26 +152,33 @@ def _current(base, item, db):
 
 
 def first_file(profile, item, root=None):
+    return file_at(profile, item, root, 0)
+
+
+def file_at(profile, item, root, index):
+    """Resolve a zero-based slide against the current manifest, including legacy albums."""
     base = profile_dir(profile, root)
     with catalog.database(base) as db:
         stored, entries, legacy = _current(base, item, db)
-    if not entries:
+    if not 0 <= index < len(entries):
         catalog.conflict()
-    path = (legacy / entries[0].legacy_name(1) if legacy else
-            catalog.category(base, stored.reel) / entries[0].name)
+    entry = entries[index]
+    path = (legacy / entry.legacy_name(index + 1) if legacy else
+            catalog.category(base, stored.reel) / entry.name)
     if not catalog.exists(path) or not path.is_file():
         catalog.conflict()
     return path
 
 
-def already_saved(profile: str, item: Item, root: Path | None = None, *, expected=None, db=None) -> bool:
+def already_saved(profile: str, item: Item, root: Path | None = None, *, expected=None, db=None,
+                  on_album: Callable[[tuple[str, ...]], None] | None = None) -> bool:
     base = profile_dir(profile, root)
     if db is None:
         with catalog.database(base) as reader:
             if reader is None:
                 stored, entries, legacy = _current(base, item, None)
             else:
-                return already_saved(profile, item, root, expected=expected, db=reader)
+                return already_saved(profile, item, root, expected=expected, db=reader, on_album=on_album)
     else:
         stored, entries, legacy = _current(base, item, db)
         if expected is None:
@@ -182,6 +189,8 @@ def already_saved(profile: str, item: Item, root: Path | None = None, *, expecte
         raise MediaError("INCOMPLETE_CAROUSEL")
     catalog.verify_files(legacy or catalog.category(base, stored.reel), entries,
                          legacy=legacy is not None)
+    if on_album and len(entries) > 1:
+        on_album(tuple(e.legacy_name(i) if legacy else e.name for i, e in enumerate(entries, 1)))
     return True
 
 
@@ -304,7 +313,8 @@ def _publish(base, previous, entries, temp):
 
 def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None], *,
          root: Path | None = None, poll: Callable[[], None] | None = None, repair=False,
-         on_request: Callable[[], None] | None = None) -> int:
+         on_request: Callable[[], None] | None = None,
+         on_file: Callable[[int, str | None], None] | None = None) -> int:
     if not assets:
         raise MediaError("NO_MEDIA")
     base = profile_dir(profile, root)
@@ -321,6 +331,8 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
         entries = []
         for i, asset in enumerate(assets, 1):
             check()
+            if on_file:
+                on_file(i - 1, None)
             part = temp / f"{i:02d}.part"
             if on_request:
                 on_request()
@@ -329,6 +341,8 @@ def save(profile: str, item: Item, assets: list[Asset], check: Callable[[], None
             name = catalog.filename(stored, i, ext, len(assets))
             entries.append(catalog.Entry(name, part.stat().st_size, digest))
             part.rename(temp / name)
+            if on_file:
+                on_file(i - 1, name)  # Staged only. Publication can still fail.
         check()
         _publish(base, previous, entries, temp)
     return len(entries)

@@ -10,7 +10,7 @@ try:
     from PySide6.QtGui import QDesktopServices, QFont
     from PySide6.QtWidgets import (
         QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel,
-        QLineEdit, QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTabBar, QTableView,
+        QLineEdit, QMenu, QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTabBar, QTreeView,
         QVBoxLayout, QWidget,
     )
 except ModuleNotFoundError:
@@ -21,7 +21,7 @@ from .gui_view import STYLE, LimitBox, Results, Selector, configure_table, icon
 from .gui_worker import Job, Worker
 from .media import Item, MediaError
 from .profiles import InputError, username
-from .storage import first_file
+from .storage import file_at
 
 FULL, SCAN, RESUME = range(3)
 ALL, SAMPLE, LIMIT, MODE_OPTION = range(4)
@@ -299,7 +299,8 @@ class Window(QWidget):
         self.proxy.setSourceModel(self.results)
         self.proxy.setFilterKeyColumn(3)
         self.proxy.setFilterRole(Qt.UserRole)
-        self.table = QTableView()
+        self.proxy.setAutoAcceptChildRows(True)
+        self.table = QTreeView()
         self.table.setModel(self.proxy)
         configure_table(self.table)
         self.table.clicked.connect(self.click_row)
@@ -347,7 +348,6 @@ class Window(QWidget):
             card.setContentsMargins(16, padding, 16, padding)
             card.setSpacing(space(2, 8))
         self.picture.setVisible(self.height() >= 740)
-        self.table.verticalHeader().setDefaultSectionSize(space(58, 76))
         super().resizeEvent(event)
 
     def set_mode(self, mode):
@@ -469,7 +469,10 @@ class Window(QWidget):
 
     def row_menu(self, index, point):
         source = self.proxy.mapToSource(index)
-        code, kind, status, _ = self.results.rows[source.row()]
+        parent = source.parent()
+        position = source.row() if parent.isValid() else 0
+        row = parent.row() if parent.isValid() else source.row()
+        code, kind, status, _ = self.results.rows[row]
         item = Item(code, kind == "Reel")
         menu = QMenu(self.table)
         menu.setAttribute(Qt.WA_DeleteOnClose)
@@ -477,12 +480,12 @@ class Window(QWidget):
         menu.addAction("Copy link", lambda: QApplication.clipboard().setText(item.url))
         if self.job and status in ("SAVED", "SKIPPED"):
             job = self.job
-            menu.addAction("Show in folder", lambda: self.show_item(job, item))
+            menu.addAction("Show in folder", lambda: self.show_item(job, item, position))
         menu.popup(self.table.viewport().mapToGlobal(point))
 
-    def show_item(self, job, item):
+    def show_item(self, job, item, position=0):
         try:
-            path = first_file(job.name, item, job.root)
+            path = file_at(job.name, item, job.root, position)
             if sys.platform == "win32":
                 subprocess.Popen(["explorer.exe", "/select,", str(path.absolute())])
             else:
@@ -643,9 +646,21 @@ class Window(QWidget):
             self.status.setText(f"Downloading {kind} {number(self.active + 1)}")
             if self.filter.currentIndex() == 0:
                 self.table.scrollTo(self.proxy.mapFromSource(self.results.index(self.active, 0)))
+        elif key == "album":
+            self.results.album(self.active, args[0])
+            self.expand_album(self.active)
+        elif key == "file":
+            position, name = args
+            self.results.file_progress(self.active, position, name)
+            if not name:
+                parent = self.proxy.mapFromSource(self.results.index(self.active, 0))
+                if parent.isValid() and self.table.isExpanded(parent):
+                    self.table.scrollTo(self.proxy.index(position, 0, parent))
         elif key == "result":
             index, status, files = args
             self.results.change(index, "WAITING" if status == "DEFERRED" else status, files)
+            if self.filter.currentIndex() and index in self.results.albums:
+                self.expand_album(index)
             if status != "DEFERRED":
                 self.stats[{"SAVED": 2, "SKIPPED": 3}.get(status, 4)] += 1
             self.files += files
@@ -686,8 +701,15 @@ class Window(QWidget):
             if self.closing:
                 self.close()
 
+    def expand_album(self, row):
+        parent = self.proxy.mapFromSource(self.results.index(row, 0))
+        if parent.isValid():
+            self.table.expand(parent)
+
     def filter_rows(self):
         self.proxy.setFilterFixedString(self.filter.tabData(self.filter.currentIndex()) or "")
+        for row in self.results.albums:
+            self.expand_album(row)
         self.refresh()
 
     def refresh(self):
